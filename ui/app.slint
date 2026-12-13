@@ -1,0 +1,643 @@
+export component MediaFlyout inherits Window {
+    width: 384px;
+    height: 198px;
+    no-frame: true;
+    background: transparent;
+
+    in property <string> track_title: "No Media Playing";
+    in property <string> artist: "";
+    in property <string> album: "";
+    in property <image> album_art;
+    in property <bool> has_album_art: false;
+    in property <bool> is_playing: false;
+    in property <float> progress: 0.0;
+    in property <string> elapsed_text: "0:00";
+    in property <string> total_text: "0:00";
+    in property <bool> is_pinned: false;
+    in property <bool> is_muted: false;
+    in property <color> accent_color: #4A6FA5;
+    in property <int> theme_mode: 0;
+    in property <int> session_count: 1;
+    in property <int> session_index: 1;
+
+    out property <bool> hovered: root-touch.has-hover || seek-touch.has-hover || pin-touch.has-hover || prev-touch.has-hover || play-touch.has-hover || next-touch.has-hover || vol-touch.has-hover || src-touch.has-hover;
+
+    callback play_pause();
+    callback next_track();
+    callback previous_track();
+    callback seek(float);
+    callback toggle_pin();
+    callback toggle_mute();
+    callback scroll_volume(float);
+    callback switch_session();
+    callback dismiss();
+    callback drag_start();
+    callback drag_move();
+    callback drag_end();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        background: root.theme_mode == 2
+            ? @linear-gradient(135deg, #0A0D1452 0%, #0A0D1466 55%, #161C2B4A 100%)
+            : (root.theme_mode == 1
+                ? @linear-gradient(135deg, #FFFFFF34 0%, #FFFFFF14 45%, #E8EEF812 100%)
+                : @linear-gradient(135deg, #FFFFFF2A 0%, #FFFFFF0E 38%, #0C101A26 76%, #FFFFFF1A 100%));
+        border-width: 1px;
+        border-color: root.theme_mode == 2
+            ? @linear-gradient(135deg, #FFFFFF48 0%, #FFFFFF18 50%, #FFFFFF2C 100%)
+            : @linear-gradient(135deg, #FFFFFF72 0%, #FFFFFF24 45%, #FFFFFF14 75%, #FFFFFF42 100%);
+        clip: true;
+
+        if root.theme_mode == 0: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: @linear-gradient(135deg, root.accent_color.with-alpha(0.12) 0%, #00000000 65%);
+        }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 1px;
+            background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF66 50%, #FFFFFF00 100%);
+        }
+
+        root-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                    root.dismiss();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    root.drag_start();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                    root.drag_end();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.drag_move();
+                }
+            }
+            scroll-event(event) => {
+                if (event.delta-y > 0px) {
+                    root.scroll_volume(0.02);
+                } else if (event.delta-y < 0px) {
+                    root.scroll_volume(-0.02);
+                }
+                return accept;
+            }
+        }
+
+        VerticalLayout {
+            padding: 0px;
+            padding-bottom: 18px;
+            spacing: 0px;
+
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 18px;
+                padding-bottom: 6px;
+                spacing: 16px;
+                height: 114px;
+
+                Rectangle {
+                    width: 90px;
+                    height: 90px;
+                    border-radius: 14px;
+                    border-width: 0px;
+                    background: #FFFFFF14;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-color: #00000055;
+                    drop-shadow-offset-y: 4px;
+                    clip: true;
+
+                    if root.has_album_art: Image {
+                        source: root.album_art;
+                        image-fit: cover;
+                        width: 100%;
+                        height: 100%;
+                    }
+
+                    if !root.has_album_art: Path {
+                        width: 28px;
+                        height: 28px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill: #FFFFFF66;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z";
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.track_title;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: #FFFFFF;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.artist;
+                        font-size: 14.5px;
+                        font-weight: 400;
+                        color: #FFFFFFCC;
+                        overflow: elide;
+                    }
+
+                    Text {
+                        text: root.album;
+                        font-size: 12px;
+                        font-weight: 400;
+                        color: #FFFFFF8C;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 0px;
+
+                Rectangle {
+                    height: 16px;
+                    background: transparent;
+
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 3px;
+                        width: 100%;
+                        border-radius: 1.5px;
+                        background: #FFFFFF38;
+                    }
+
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        x: 0px;
+                        height: 3px;
+                        width: max(0px, min(parent.width, parent.width * clamp(root.progress, 0.0, 1.0)));
+                        border-radius: 1.5px;
+                        background: #FFFFFF;
+                    }
+
+                    Rectangle {
+                        width: (seek-touch.has-hover || seek-touch.pressed) ? 12px : 10px;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: #FFFFFF;
+                        y: (parent.height - self.height) / 2;
+                        x: max(0px, min(parent.width - self.width, parent.width * clamp(root.progress, 0.0, 1.0) - self.width / 2));
+                    }
+
+                    seek-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                root.seek(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                root.seek(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 14px;
+                    Text {
+                        text: root.elapsed_text;
+                        font-size: 11px;
+                        color: #FFFFFF99;
+                        horizontal-alignment: left;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.total_text;
+                        font-size: 11px;
+                        color: #FFFFFF99;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 36px;
+                padding-left: 18px;
+                padding-right: 18px;
+                alignment: space-between;
+                vertical-stretch: 0;
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: root.is_pinned ? #FFFFFF26 : (pin-touch.has-hover ? #FFFFFF24 : transparent);
+                    animate background { duration: 120ms; }
+
+                    Path {
+                        width: 17px;
+                        height: 17px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill: root.is_pinned ? #FFFFFF : #FFFFFF99;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M16 12V4h1a1 1 0 0 0 0-2H7a1 1 0 0 0 0 2h1v8l-2 2v2h5.2v5.2a.8.8 0 0 0 1.6 0V16H18v-2l-2-2z";
+                    }
+
+                    pin-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.toggle_pin();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 14px;
+                    alignment: center;
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: prev-touch.has-hover ? #FFFFFF24 : transparent;
+                        animate background { duration: 120ms; }
+
+                        Path {
+                            width: 20px;
+                            height: 20px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            fill: prev-touch.has-hover ? #FFFFFF : #FFFFFFCC;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M11.5 6.4v11.2a1 1 0 0 1-1.57.82L2.4 12.82a1 1 0 0 1 0-1.64l7.53-5.6A1 1 0 0 1 11.5 6.4zm9.5 0v11.2a1 1 0 0 1-1.57.82l-7.53-5.6a1 1 0 0 1 0-1.64l7.53-5.6A1 1 0 0 1 21 6.4z";
+                        }
+
+                        prev-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.previous_track();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 40px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: play-touch.has-hover ? #FFFFFF24 : transparent;
+                        animate background { duration: 120ms; }
+
+                        if !root.is_playing: Path {
+                            width: 24px;
+                            height: 24px;
+                            x: (parent.width - self.width) / 2 + 1px;
+                            y: (parent.height - self.height) / 2;
+                            fill: play-touch.has-hover ? #FFFFFF : #FFFFFFEE;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5z";
+                        }
+
+                        if root.is_playing: Path {
+                            width: 24px;
+                            height: 24px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            fill: play-touch.has-hover ? #FFFFFF : #FFFFFFEE;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M7 4.5h3.2a1.2 1.2 0 0 1 1.2 1.2v12.6a1.2 1.2 0 0 1-1.2 1.2H7a1.2 1.2 0 0 1-1.2-1.2V5.7A1.2 1.2 0 0 1 7 4.5zm6.8 0H17a1.2 1.2 0 0 1 1.2 1.2v12.6a1.2 1.2 0 0 1-1.2 1.2h-3.2a1.2 1.2 0 0 1-1.2-1.2V5.7a1.2 1.2 0 0 1 1.2-1.2z";
+                        }
+
+                        play-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.play_pause();
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: 18px;
+                        background: next-touch.has-hover ? #FFFFFF24 : transparent;
+                        animate background { duration: 120ms; }
+
+                        Path {
+                            width: 20px;
+                            height: 20px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            fill: next-touch.has-hover ? #FFFFFF : #FFFFFFCC;
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            commands: "M3 6.4v11.2a1 1 0 0 0 1.57.82l7.53-5.6a1 1 0 0 0 0-1.64L4.57 5.58A1 1 0 0 0 3 6.4zm9.5 0v11.2a1 1 0 0 0 1.57.82l7.53-5.6a1 1 0 0 0 0-1.64l-7.53-5.6a1 1 0 0 0-1.57.82z";
+                        }
+
+                        next-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.next_track();
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: vol-touch.has-hover ? #FFFFFF24 : transparent;
+                    animate background { duration: 120ms; }
+
+                    if !root.is_muted: Path {
+                        width: 19px;
+                        height: 19px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill: vol-touch.has-hover ? #FFFFFF : #FFFFFFBF;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
+                    }
+
+                    if root.is_muted: Path {
+                        width: 19px;
+                        height: 19px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill: #FFFFFF88;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z";
+                    }
+
+                    vol-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.toggle_mute();
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.session_count > 1;
+            x: parent.width - self.width - 14px;
+            y: 12px;
+            height: 20px;
+            border-radius: 10px;
+            background: src-touch.has-hover ? #FFFFFF28 : #FFFFFF14;
+            border-width: 1px;
+            border-color: #FFFFFF22;
+            animate background { duration: 120ms; }
+
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                spacing: 4px;
+                alignment: center;
+
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    y: (parent.height - self.height) / 2;
+                    fill: src-touch.has-hover ? #FFFFFF : #FFFFFFAA;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z";
+                }
+
+                Text {
+                    text: root.session_index + "/" + root.session_count;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    color: src-touch.has-hover ? #FFFFFF : #FFFFFFAA;
+                    vertical-alignment: center;
+                }
+            }
+
+            src-touch := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.switch_session();
+                }
+            }
+        }
+    }
+}
+
+export component VolumeFlyout inherits Window {
+    width: 384px;
+    height: 50px;
+    no-frame: true;
+    background: transparent;
+
+    in property <float> volume: 0.5;
+    in property <bool> is_muted: false;
+    in property <int> theme_mode: 0;
+
+    out property <bool> hovered: root-touch.has-hover || mute-touch.has-hover || slider-touch.has-hover;
+
+    callback set_volume(float);
+    callback toggle_mute();
+    callback scroll_volume(float);
+    callback dismiss();
+    callback drag_start();
+    callback drag_move();
+    callback drag_end();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        background: root.theme_mode == 2
+            ? @linear-gradient(135deg, #0A0D1452 0%, #0A0D1466 55%, #161C2B4A 100%)
+            : (root.theme_mode == 1
+                ? @linear-gradient(135deg, #FFFFFF34 0%, #FFFFFF14 45%, #E8EEF812 100%)
+                : @linear-gradient(135deg, #FFFFFF2A 0%, #FFFFFF0E 38%, #0C101A26 76%, #FFFFFF1A 100%));
+        border-width: 1px;
+        border-color: root.theme_mode == 2
+            ? @linear-gradient(135deg, #FFFFFF48 0%, #FFFFFF18 50%, #FFFFFF2C 100%)
+            : @linear-gradient(135deg, #FFFFFF72 0%, #FFFFFF24 45%, #FFFFFF14 75%, #FFFFFF42 100%);
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 1px;
+            background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF66 50%, #FFFFFF00 100%);
+        }
+
+        root-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                    root.dismiss();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    root.drag_start();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                    root.drag_end();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.drag_move();
+                }
+            }
+            scroll-event(event) => {
+                if (event.delta-y > 0px) {
+                    root.scroll_volume(0.02);
+                } else if (event.delta-y < 0px) {
+                    root.scroll_volume(-0.02);
+                }
+                return accept;
+            }
+        }
+
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 15px;
+                background: mute-touch.has-hover ? #FFFFFF24 : transparent;
+                animate background { duration: 120ms; }
+
+                if !root.is_muted: Path {
+                    width: 19px;
+                    height: 19px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    fill: mute-touch.has-hover ? #FFFFFF : #FFFFFFBF;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
+                }
+
+                if root.is_muted: Path {
+                    width: 19px;
+                    height: 19px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    fill: #FFFFFF88;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z";
+                }
+
+                mute-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.toggle_mute();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                horizontal-stretch: 1;
+                min-width: 180px;
+                background: transparent;
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 3px;
+                    width: 100%;
+                    border-radius: 1.5px;
+                    background: #FFFFFF38;
+                }
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    x: 0px;
+                    height: 3px;
+                    width: max(0px, min(parent.width, parent.width * clamp(root.volume, 0.0, 1.0)));
+                    border-radius: 1.5px;
+                    background: #FFFFFF;
+                }
+
+                Rectangle {
+                    width: (slider-touch.has-hover || slider-touch.pressed) ? 12px : 10px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: #FFFFFF;
+                    y: (parent.height - self.height) / 2;
+                    x: max(0px, min(parent.width - self.width, parent.width * clamp(root.volume, 0.0, 1.0) - self.width / 2));
+                }
+
+                slider-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            root.set_volume(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.set_volume(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: Math.round(clamp(root.volume, 0.0, 1.0) * 100) + "%";
+                font-size: 12px;
+                font-weight: 600;
+                color: #FFFFFFDD;
+                width: 36px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
