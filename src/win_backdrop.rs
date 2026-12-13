@@ -14,9 +14,9 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_SYSMENU,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -62,17 +62,17 @@ pub fn get_hwnd_and_scale(window: &slint::Window) -> Option<(HWND, f32)> {
     result
 }
 
-pub fn configure_flyout_window(window: &slint::Window) -> Option<(HWND, f32)> {
+pub fn configure_flyout_window(
+    window: &slint::Window,
+    logical_w: f32,
+    logical_h: f32,
+) -> Option<(HWND, f32)> {
     let (hwnd, scale) = get_hwnd_and_scale(window)?;
+    let phys_w = (logical_w * scale).round().max(1.0) as i32;
+    let phys_h = (logical_h * scale).round().max(1.0) as i32;
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        let new_base_style = (style
-            & !(WS_CAPTION.0
-                | WS_SYSMENU.0
-                | WS_THICKFRAME.0
-                | WS_MINIMIZEBOX.0
-                | WS_MAXIMIZEBOX.0))
-            | WS_POPUP.0;
+        let new_base_style = style & !(WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_base_style as isize);
 
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -159,9 +159,9 @@ pub fn configure_flyout_window(window: &slint::Window) -> Option<(HWND, f32)> {
             HWND_TOPMOST,
             0,
             0,
-            0,
-            0,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            phys_w,
+            phys_h,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOACTIVATE,
         );
         let _ = ShowWindow(hwnd, SW_HIDE);
     }
@@ -209,21 +209,21 @@ pub fn set_window_alpha(hwnd: HWND, alpha: u8) {
 
 pub fn show_window_noactivate(hwnd: HWND) {
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-    }
-}
-
-pub fn move_window(hwnd: HWND, x: i32, y: i32) {
-    unsafe {
         let _ = SetWindowPos(
             hwnd,
             HWND_TOPMOST,
-            x,
-            y,
             0,
             0,
-            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
         );
+    }
+}
+
+pub fn move_and_size(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
     }
 }
 
