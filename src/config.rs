@@ -8,6 +8,8 @@ pub struct AppConfig {
     pub theme: u8,
     pub follow_cursor_monitor: bool,
     pub replace_osd: bool,
+    pub ui_scale: f32,
+    pub show_volume_on_media: bool,
 }
 
 impl Default for AppConfig {
@@ -18,6 +20,8 @@ impl Default for AppConfig {
             theme: 0,
             follow_cursor_monitor: false,
             replace_osd: true,
+            ui_scale: 1.0,
+            show_volume_on_media: true,
         }
     }
 }
@@ -65,6 +69,16 @@ impl AppConfig {
                         cfg.replace_osd = b;
                     }
                 }
+                "ui_scale" => {
+                    if let Ok(s) = v.parse::<f32>() {
+                        cfg.ui_scale = s.clamp(0.75, 1.35);
+                    }
+                }
+                "show_volume_on_media" => {
+                    if let Ok(b) = v.parse::<bool>() {
+                        cfg.show_volume_on_media = b;
+                    }
+                }
                 _ => {}
             }
         }
@@ -93,6 +107,11 @@ impl AppConfig {
             self.follow_cursor_monitor
         ));
         out.push_str(&format!("replace_osd={}\n", self.replace_osd));
+        out.push_str(&format!("ui_scale={:.2}\n", self.ui_scale.clamp(0.75, 1.35)));
+        out.push_str(&format!(
+            "show_volume_on_media={}\n",
+            self.show_volume_on_media
+        ));
         let _ = fs::write(path, out);
     }
 }

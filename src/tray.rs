@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use windows::core::w;
 use windows::Win32::System::Registry::{
@@ -14,22 +14,8 @@ const VALUE_NAME: windows::core::PCWSTR = w!("ISFFlyouts");
 pub struct TrayHandle {
     pub _tray: TrayIcon,
     pub show_hide_id: MenuId,
-    pub theme_dynamic_item: CheckMenuItem,
-    pub theme_frosted_item: CheckMenuItem,
-    pub theme_midnight_item: CheckMenuItem,
-    pub follow_monitor_item: CheckMenuItem,
-    pub reset_pos_id: MenuId,
-    pub replace_osd_item: CheckMenuItem,
-    pub autostart_item: CheckMenuItem,
+    pub settings_id: MenuId,
     pub quit_id: MenuId,
-}
-
-impl TrayHandle {
-    pub fn set_theme_checks(&self, theme: u8) {
-        self.theme_dynamic_item.set_checked(theme == 0);
-        self.theme_frosted_item.set_checked(theme == 1);
-        self.theme_midnight_item.set_checked(theme == 2);
-    }
 }
 
 fn create_tray_icon() -> Icon {
@@ -111,46 +97,21 @@ pub fn set_autostart(enable: bool) -> bool {
     }
 }
 
-pub fn build_tray(
-    replace_osd_enabled: bool,
-    theme: u8,
-    follow_cursor_monitor: bool,
-) -> TrayHandle {
+pub fn build_tray() -> TrayHandle {
     let menu = Menu::new();
     let show_hide_item = MenuItem::new("Show / Hide Flyout", true, None);
-    let theme_dynamic_item = CheckMenuItem::new("Theme: Dynamic Glass", true, theme == 0, None);
-    let theme_frosted_item = CheckMenuItem::new("Theme: Pure Frosted", true, theme == 1, None);
-    let theme_midnight_item = CheckMenuItem::new("Theme: Midnight", true, theme == 2, None);
-    let follow_monitor_item =
-        CheckMenuItem::new("Follow Active Monitor", true, follow_cursor_monitor, None);
-    let reset_pos_item = MenuItem::new("Reset Position", true, None);
-    let replace_osd_item =
-        CheckMenuItem::new("Replace Windows Volume OSD", true, replace_osd_enabled, None);
-    let autostart_item =
-        CheckMenuItem::new("Start with Windows", true, is_autostart_enabled(), None);
+    let settings_item = MenuItem::new("Settings", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
 
     let show_hide_id = show_hide_item.id().clone();
-    let reset_pos_id = reset_pos_item.id().clone();
+    let settings_id = settings_item.id().clone();
     let quit_id = quit_item.id().clone();
 
-    let sep1 = PredefinedMenuItem::separator();
-    let sep2 = PredefinedMenuItem::separator();
-    let sep3 = PredefinedMenuItem::separator();
-    let sep4 = PredefinedMenuItem::separator();
+    let sep = PredefinedMenuItem::separator();
 
     let _ = menu.append(&show_hide_item);
-    let _ = menu.append(&sep1);
-    let _ = menu.append(&theme_dynamic_item);
-    let _ = menu.append(&theme_frosted_item);
-    let _ = menu.append(&theme_midnight_item);
-    let _ = menu.append(&sep2);
-    let _ = menu.append(&follow_monitor_item);
-    let _ = menu.append(&reset_pos_item);
-    let _ = menu.append(&sep3);
-    let _ = menu.append(&replace_osd_item);
-    let _ = menu.append(&autostart_item);
-    let _ = menu.append(&sep4);
+    let _ = menu.append(&settings_item);
+    let _ = menu.append(&sep);
     let _ = menu.append(&quit_item);
 
     let tray = TrayIconBuilder::new()
@@ -164,13 +125,7 @@ pub fn build_tray(
     TrayHandle {
         _tray: tray,
         show_hide_id,
-        theme_dynamic_item,
-        theme_frosted_item,
-        theme_midnight_item,
-        follow_monitor_item,
-        reset_pos_id,
-        replace_osd_item,
-        autostart_item,
+        settings_id,
         quit_id,
     }
 }

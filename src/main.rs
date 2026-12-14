@@ -11,9 +11,11 @@ use audio::{spawn_audio_worker, AudioCommand, AudioState};
 use config::AppConfig;
 use hook::spawn_volume_key_hook;
 use media::{spawn_media_worker, ArtUpdate, MediaCommand, MediaSnapshot};
-use slint::{Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
+use slint::{
+    CloseRequestResponse, Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer,
+    TimerMode,
+};
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,8 +23,9 @@ use tray::build_tray;
 use tray_icon::menu::MenuEvent;
 use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use win_backdrop::{
-    clamp_to_nearest_monitor, configure_flyout_window, cursor_monitor_work_area, get_cursor_pos,
-    hide_flyout, move_and_size, set_window_alpha, show_window_noactivate,
+    center_and_show_window, clamp_to_nearest_monitor, configure_flyout_window,
+    configure_settings_hwnd, cursor_monitor_work_area, enable_dark_mode_menus, get_cursor_pos,
+    get_window_pos, hide_flyout, move_and_size, set_window_alpha, show_window_noactivate,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND};
@@ -119,6 +122,7 @@ impl FadeAnim {
 struct AppState {
     media_hwnd: Option<HWND>,
     volume_hwnd: Option<HWND>,
+    settings_hwnd: Option<HWND>,
     scale: f32,
     anchor_x: i32,
     anchor_y: i32,
@@ -126,15 +130,20 @@ struct AppState {
     is_dragging: bool,
     drag_start_cursor: (i32, i32),
     drag_start_anchor: (i32, i32),
+    settings_dragging: bool,
+    settings_drag_cursor: (i32, i32),
+    settings_drag_pos: (i32, i32),
     media_visible: bool,
     volume_visible: bool,
-    hide_deadline: Option<Instant>,
+    media_deadline: Option<Instant>,
+    volume_deadline: Option<Instant>,
     media_anim: FadeAnim,
     volume_anim: FadeAnim,
     is_playing: bool,
     has_valid_track: bool,
     is_pinned: bool,
     was_hovered: bool,
+    was_volume_hovered: bool,
     last_track_key: String,
     start_ticks: i64,
     end_ticks: i64,
@@ -219,17 +228,17 @@ fn sync_progress_timer(state: &mut AppState, media_weak: slint::Weak<MediaFlyout
     }
 }
 
-fn media_phys_size(scale: f32) -> (i32, i32) {
+fn media_phys_size(scale: f32, ui_scale: f32) -> (i32, i32) {
     (
-        (384.0 * scale).round().max(1.0) as i32,
-        (198.0 * scale).round().max(1.0) as i32,
+        (384.0 * ui_scale * scale).round().max(1.0) as i32,
+        (198.0 * ui_scale * scale).round().max(1.0) as i32,
     )
 }
 
-fn volume_phys_size(scale: f32) -> (i32, i32) {
+fn volume_phys_size(scale: f32, ui_scale: f32) -> (i32, i32) {
     (
-        (384.0 * scale).round().max(1.0) as i32,
-        (50.0 * scale).round().max(1.0) as i32,
+        (384.0 * ui_scale * scale).round().max(1.0) as i32,
+        (50.0 * ui_scale * scale).round().max(1.0) as i32,
     )
 }
 
@@ -238,7 +247,7 @@ fn ensure_media_hwnd(state: &mut AppState, media_weak: &slint::Weak<MediaFlyout>
         return state.media_hwnd;
     }
     let ui = media_weak.upgrade()?;
-    let (hwnd, scale) = configure_flyout_window(ui.window(), 384.0, 198.0)?;
+    let (hwnd, scale) = configure_flyout_window(ui.window(), 384.0 * state.config.ui_scale, 198.0 * state.config.ui_scale)?;
     state.media_hwnd = Some(hwnd);
     state.scale = scale;
     if !state.has_custom_pos && !state.config.follow_cursor_monitor {
@@ -253,13 +262,26 @@ fn ensure_volume_hwnd(state: &mut AppState, volume_weak: &slint::Weak<VolumeFlyo
         return state.volume_hwnd;
     }
     let ui = volume_weak.upgrade()?;
-    let (hwnd, scale) = configure_flyout_window(ui.window(), 384.0, 50.0)?;
+    let (hwnd, scale) = configure_flyout_window(ui.window(), 384.0 * state.config.ui_scale, 50.0 * state.config.ui_scale)?;
     state.volume_hwnd = Some(hwnd);
     state.scale = scale;
     if !state.has_custom_pos && !state.config.follow_cursor_monitor {
         state.anchor_x = (16.0 * scale).round() as i32;
         state.anchor_y = (16.0 * scale).round() as i32;
     }
+    Some(hwnd)
+}
+
+fn ensure_settings_hwnd(
+    state: &mut AppState,
+    settings_weak: &slint::Weak<SettingsWindow>,
+) -> Option<HWND> {
+    if state.settings_hwnd.is_some() {
+        return state.settings_hwnd;
+    }
+    let ui = settings_weak.upgrade()?;
+    let (hwnd, _) = configure_settings_hwnd(ui.window())?;
+    state.settings_hwnd = Some(hwnd);
     Some(hwnd)
 }
 
@@ -271,8 +293,8 @@ fn update_anchor_for_active_monitor(state: &mut AppState) {
             state.anchor_y = top + margin;
         }
     } else if state.has_custom_pos {
-        let w = (384.0 * state.scale).round() as i32;
-        let h = (256.0 * state.scale).round() as i32;
+        let w = (384.0 * state.config.ui_scale * state.scale).round() as i32;
+        let h = (256.0 * state.config.ui_scale * state.scale).round() as i32;
         let (cx, cy) = clamp_to_nearest_monitor(state.anchor_x, state.anchor_y, w, h);
         state.anchor_x = cx;
         state.anchor_y = cy;
@@ -281,7 +303,7 @@ fn update_anchor_for_active_monitor(state: &mut AppState) {
 
 fn volume_y_for_state(state: &AppState) -> i32 {
     if state.media_visible {
-        state.anchor_y + ((198.0 + 8.0) * state.scale).round() as i32
+        state.anchor_y + ((198.0 + 8.0) * state.config.ui_scale * state.scale).round() as i32
     } else {
         state.anchor_y
     }
@@ -301,9 +323,10 @@ fn ensure_anim_timer(state: &mut AppState) {
         with_state(|st| {
             let now = Instant::now();
             let scale = st.scale;
+            let ui_scale = st.config.ui_scale;
             let dragging = st.is_dragging;
-            let (mw, mh) = media_phys_size(scale);
-            let (vw, vh) = volume_phys_size(scale);
+            let (mw, mh) = media_phys_size(scale, ui_scale);
+            let (vw, vh) = volume_phys_size(scale, ui_scale);
             if st.media_anim.active {
                 let (alpha, y_off, finished) = st.media_anim.step(now, scale);
                 if let Some(hwnd) = st.media_hwnd {
@@ -320,7 +343,7 @@ fn ensure_anim_timer(state: &mut AppState) {
             if st.volume_anim.active {
                 let (alpha, y_off, finished) = st.volume_anim.step(now, scale);
                 let base_y = if st.media_visible || st.media_anim.active {
-                    st.anchor_y + ((198.0 + 8.0) * scale).round() as i32
+                    st.anchor_y + ((198.0 + 8.0) * ui_scale * scale).round() as i32
                 } else {
                     st.anchor_y
                 };
@@ -357,18 +380,22 @@ fn show_media_flyout(
         } else {
             ((-12.0 * state.scale) * (1.0 - state.media_anim.current_alpha / 255.0)).round() as i32
         };
-    let (mw, mh) = media_phys_size(state.scale);
+    let (mw, mh) = media_phys_size(state.scale, state.config.ui_scale);
     move_and_size(media_hwnd, state.anchor_x, start_y, mw, mh);
     if !state.media_visible {
         set_window_alpha(media_hwnd, state.media_anim.current_alpha.round() as u8);
         show_window_noactivate(media_hwnd);
     }
     state.media_visible = true;
-    state.hide_deadline = Some(Instant::now() + SHARED_HIDE_DURATION);
+    state.media_deadline = if state.is_pinned {
+        None
+    } else {
+        Some(Instant::now() + SHARED_HIDE_DURATION)
+    };
     state.media_anim.start_fade_in();
     if state.volume_visible {
         if let Some(volume_hwnd) = ensure_volume_hwnd(state, volume_weak) {
-            let (vw, vh) = volume_phys_size(state.scale);
+            let (vw, vh) = volume_phys_size(state.scale, state.config.ui_scale);
             move_and_size(volume_hwnd, state.anchor_x, volume_y_for_state(state), vw, vh);
         }
     }
@@ -389,14 +416,14 @@ fn show_volume_flyout(state: &mut AppState, volume_weak: &slint::Weak<VolumeFlyo
             ((-12.0 * state.scale) * (1.0 - state.volume_anim.current_alpha / 255.0)).round()
                 as i32
         };
-    let (vw, vh) = volume_phys_size(state.scale);
+    let (vw, vh) = volume_phys_size(state.scale, state.config.ui_scale);
     move_and_size(volume_hwnd, state.anchor_x, start_y, vw, vh);
     if !state.volume_visible {
         set_window_alpha(volume_hwnd, state.volume_anim.current_alpha.round() as u8);
         show_window_noactivate(volume_hwnd);
     }
     state.volume_visible = true;
-    state.hide_deadline = Some(Instant::now() + SHARED_HIDE_DURATION);
+    state.volume_deadline = Some(Instant::now() + SHARED_HIDE_DURATION);
     state.volume_anim.start_fade_in();
     ensure_anim_timer(state);
 }
@@ -407,10 +434,11 @@ fn hide_media_flyout(
     volume_weak: &slint::Weak<VolumeFlyout>,
 ) {
     state.media_visible = false;
+    state.media_deadline = None;
     state.media_anim.start_fade_out();
     if state.volume_visible {
         if let Some(volume_hwnd) = ensure_volume_hwnd(state, volume_weak) {
-            let (vw, vh) = volume_phys_size(state.scale);
+            let (vw, vh) = volume_phys_size(state.scale, state.config.ui_scale);
             move_and_size(volume_hwnd, state.anchor_x, volume_y_for_state(state), vw, vh);
         }
     }
@@ -420,6 +448,7 @@ fn hide_media_flyout(
 
 fn hide_volume_flyout(state: &mut AppState) {
     state.volume_visible = false;
+    state.volume_deadline = None;
     state.volume_anim.start_fade_out();
     ensure_anim_timer(state);
 }
@@ -444,13 +473,13 @@ fn update_drag(state: &mut AppState) {
         state.has_custom_pos = true;
         if state.media_visible {
             if let Some(hwnd) = state.media_hwnd {
-                let (mw, mh) = media_phys_size(state.scale);
+                let (mw, mh) = media_phys_size(state.scale, state.config.ui_scale);
                 move_and_size(hwnd, state.anchor_x, state.anchor_y, mw, mh);
             }
         }
         if state.volume_visible {
             if let Some(hwnd) = state.volume_hwnd {
-                let (vw, vh) = volume_phys_size(state.scale);
+                let (vw, vh) = volume_phys_size(state.scale, state.config.ui_scale);
                 move_and_size(hwnd, state.anchor_x, volume_y_for_state(state), vw, vh);
             }
         }
@@ -469,6 +498,39 @@ fn end_drag(state: &mut AppState) -> bool {
         return disabled_follow;
     }
     false
+}
+
+fn begin_settings_drag(state: &mut AppState) {
+    if let (Some(cursor), Some(hwnd)) = (get_cursor_pos(), state.settings_hwnd) {
+        if let Some(pos) = get_window_pos(hwnd) {
+            state.settings_dragging = true;
+            state.settings_drag_cursor = cursor;
+            state.settings_drag_pos = pos;
+        }
+    }
+}
+
+fn update_settings_drag(state: &mut AppState) {
+    if !state.settings_dragging {
+        return;
+    }
+    if let (Some((cx, cy)), Some(hwnd)) = (get_cursor_pos(), state.settings_hwnd) {
+        let dx = cx - state.settings_drag_cursor.0;
+        let dy = cy - state.settings_drag_cursor.1;
+        let sw = (420.0 * state.scale).round().max(1.0) as i32;
+        let sh = (500.0 * state.scale).round().max(1.0) as i32;
+        move_and_size(
+            hwnd,
+            state.settings_drag_pos.0 + dx,
+            state.settings_drag_pos.1 + dy,
+            sw,
+            sh,
+        );
+    }
+}
+
+fn end_settings_drag(state: &mut AppState) {
+    state.settings_dragging = false;
 }
 
 #[link(name = "kernel32")]
@@ -498,6 +560,8 @@ fn main() {
         handle
     };
 
+    enable_dark_mode_menus();
+
     slint::BackendSelector::new()
         .with_winit_window_attributes_hook(|attrs| {
             attrs
@@ -510,20 +574,33 @@ fn main() {
 
     let media_ui = MediaFlyout::new().expect("media ui");
     let volume_ui = VolumeFlyout::new().expect("volume ui");
+    let settings_ui = SettingsWindow::new().expect("settings ui");
 
     media_ui.show().expect("init media window");
     volume_ui.show().expect("init volume window");
+    settings_ui.show().expect("init settings window");
 
     let cfg = AppConfig::load();
-    let media_hwnd = configure_flyout_window(media_ui.window(), 384.0, 198.0).map(|(h, _)| h);
-    let volume_hwnd = configure_flyout_window(volume_ui.window(), 384.0, 50.0).map(|(h, _)| h);
+    let media_hwnd = configure_flyout_window(
+        media_ui.window(),
+        384.0 * cfg.ui_scale,
+        198.0 * cfg.ui_scale,
+    )
+    .map(|(h, _)| h);
+    let volume_hwnd = configure_flyout_window(
+        volume_ui.window(),
+        384.0 * cfg.ui_scale,
+        50.0 * cfg.ui_scale,
+    )
+    .map(|(h, _)| h);
+    let settings_hwnd = configure_settings_hwnd(settings_ui.window()).map(|(h, _)| h);
     let scale = media_ui.window().scale_factor();
     let default_pos = (16.0 * scale).round() as i32;
     let has_custom_pos = cfg.anchor_x.is_some() && cfg.anchor_y.is_some();
     let (anchor_x, anchor_y) = match (cfg.anchor_x, cfg.anchor_y) {
         (Some(x), Some(y)) => {
-            let w = (384.0 * scale).round() as i32;
-            let h = (256.0 * scale).round() as i32;
+            let w = (384.0 * cfg.ui_scale * scale).round() as i32;
+            let h = (256.0 * cfg.ui_scale * scale).round() as i32;
             clamp_to_nearest_monitor(x, y, w, h)
         }
         _ => (default_pos, default_pos),
@@ -531,18 +608,27 @@ fn main() {
 
     media_ui.set_theme_mode(cfg.theme as i32);
     volume_ui.set_theme_mode(cfg.theme as i32);
+    media_ui.set_ui_scale(cfg.ui_scale);
+    volume_ui.set_ui_scale(cfg.ui_scale);
+
+    settings_ui.set_theme_mode(cfg.theme as i32);
+    settings_ui.set_ui_scale(cfg.ui_scale);
+    settings_ui.set_show_volume_on_media(cfg.show_volume_on_media);
+    settings_ui.set_replace_osd(cfg.replace_osd);
+    settings_ui.set_follow_cursor_monitor(cfg.follow_cursor_monitor);
+    settings_ui.set_start_with_windows(tray::is_autostart_enabled());
 
     let media_weak = media_ui.as_weak();
     let volume_weak = volume_ui.as_weak();
+    let settings_weak = settings_ui.as_weak();
 
     let init_replace_osd = cfg.replace_osd;
-    let init_theme = cfg.theme;
-    let init_follow = cfg.follow_cursor_monitor;
 
     APP_STATE.with(|cell| {
         *cell.borrow_mut() = Some(AppState {
             media_hwnd,
             volume_hwnd,
+            settings_hwnd,
             scale,
             anchor_x,
             anchor_y,
@@ -550,15 +636,20 @@ fn main() {
             is_dragging: false,
             drag_start_cursor: (0, 0),
             drag_start_anchor: (anchor_x, anchor_y),
+            settings_dragging: false,
+            settings_drag_cursor: (0, 0),
+            settings_drag_pos: (0, 0),
             media_visible: false,
             volume_visible: false,
-            hide_deadline: None,
+            media_deadline: None,
+            volume_deadline: None,
             media_anim: FadeAnim::new(),
             volume_anim: FadeAnim::new(),
             is_playing: false,
             has_valid_track: false,
             is_pinned: false,
             was_hovered: false,
+            was_volume_hovered: false,
             last_track_key: String::new(),
             start_ticks: 0,
             end_ticks: 0,
@@ -572,10 +663,12 @@ fn main() {
 
     let media_weak_init = media_weak.clone();
     let volume_weak_init = volume_weak.clone();
+    let settings_weak_init = settings_weak.clone();
     Timer::single_shot(Duration::ZERO, move || {
         with_state(|st| {
             let _ = ensure_media_hwnd(st, &media_weak_init);
             let _ = ensure_volume_hwnd(st, &volume_weak_init);
+            let _ = ensure_settings_hwnd(st, &settings_weak_init);
         });
     });
 
@@ -588,9 +681,6 @@ fn main() {
             if let Some(v_ui) = v_weak.upgrade() {
                 v_ui.set_volume(audio_state.volume);
                 v_ui.set_is_muted(audio_state.is_muted);
-            }
-            if let Some(m_ui) = m_weak.upgrade() {
-                m_ui.set_is_muted(audio_state.is_muted);
             }
             if audio_state.user_triggered {
                 with_state(|st| {
@@ -677,12 +767,15 @@ fn main() {
             with_state(|st| {
                 if st.has_valid_track || st.media_visible {
                     show_media_flyout(st, &m_weak, &v_weak);
+                    if st.config.show_volume_on_media {
+                        show_volume_flyout(st, &v_weak);
+                    }
                 }
             });
         });
     });
 
-    let tray_handle = Rc::new(build_tray(init_replace_osd, init_theme, init_follow));
+    let tray_handle = build_tray();
 
     let media_tx_play = media_tx.clone();
     media_ui.on_play_pause(move || {
@@ -722,22 +815,15 @@ fn main() {
     media_ui.on_toggle_pin(move || {
         with_state(|st| {
             st.is_pinned = !st.is_pinned;
-            if !st.is_pinned && (st.media_visible || st.volume_visible) {
-                st.hide_deadline = Some(Instant::now() + SHARED_HIDE_DURATION);
+            if st.is_pinned {
+                st.media_deadline = None;
+            } else if st.media_visible {
+                st.media_deadline = Some(Instant::now() + SHARED_HIDE_DURATION);
             }
             if let Some(ui) = media_weak_pin.upgrade() {
                 ui.set_is_pinned(st.is_pinned);
             }
         });
-    });
-
-    let audio_tx_m_mute = audio_tx.clone();
-    let volume_weak_m_mute = volume_weak.clone();
-    media_ui.on_toggle_mute(move || {
-        with_state(|st| {
-            show_volume_flyout(st, &volume_weak_m_mute);
-        });
-        let _ = audio_tx_m_mute.send(AudioCommand::ToggleMute);
     });
 
     let audio_tx_m_scroll = audio_tx.clone();
@@ -749,14 +835,13 @@ fn main() {
     let volume_weak_m_dismiss = volume_weak.clone();
     media_ui.on_dismiss(move || {
         with_state(|st| {
-            if st.volume_visible {
-                hide_volume_flyout(st);
-            }
-            if !st.is_pinned && st.media_visible {
-                hide_media_flyout(st, &media_weak_dismiss, &volume_weak_m_dismiss);
-            }
             if !st.is_pinned {
-                st.hide_deadline = None;
+                if st.volume_visible {
+                    hide_volume_flyout(st);
+                }
+                if st.media_visible {
+                    hide_media_flyout(st, &media_weak_dismiss, &volume_weak_m_dismiss);
+                }
             }
         });
     });
@@ -772,10 +857,12 @@ fn main() {
     media_ui.on_drag_move(move || {
         with_state(update_drag);
     });
-    let tray_for_m_drag = tray_handle.clone();
+    let settings_weak_m_drag = settings_weak.clone();
     media_ui.on_drag_end(move || {
         if let Some(true) = with_state(end_drag) {
-            tray_for_m_drag.follow_monitor_item.set_checked(false);
+            if let Some(s_ui) = settings_weak_m_drag.upgrade() {
+                s_ui.set_follow_cursor_monitor(false);
+            }
         }
     });
 
@@ -809,9 +896,6 @@ fn main() {
             if !st.is_pinned && st.media_visible {
                 hide_media_flyout(st, &media_weak_v_dismiss, &volume_weak_v_dismiss);
             }
-            if !st.is_pinned {
-                st.hide_deadline = None;
-            }
         });
     });
 
@@ -821,51 +905,238 @@ fn main() {
     volume_ui.on_drag_move(move || {
         with_state(update_drag);
     });
-    let tray_for_v_drag = tray_handle.clone();
+    let settings_weak_v_drag = settings_weak.clone();
     volume_ui.on_drag_end(move || {
         if let Some(true) = with_state(end_drag) {
-            tray_for_v_drag.follow_monitor_item.set_checked(false);
+            if let Some(s_ui) = settings_weak_v_drag.upgrade() {
+                s_ui.set_follow_cursor_monitor(false);
+            }
         }
+    });
+
+    settings_ui.window().on_close_requested(move || {
+        with_state(|st| {
+            if let Some(hwnd) = st.settings_hwnd {
+                hide_flyout(hwnd);
+            }
+        });
+        CloseRequestResponse::HideWindow
+    });
+
+    settings_ui.on_close_settings(move || {
+        with_state(|st| {
+            if let Some(hwnd) = st.settings_hwnd {
+                hide_flyout(hwnd);
+            }
+        });
+    });
+
+    settings_ui.on_drag_start(move || {
+        with_state(begin_settings_drag);
+    });
+    settings_ui.on_drag_move(move || {
+        with_state(update_settings_drag);
+    });
+    settings_ui.on_drag_end(move || {
+        with_state(end_settings_drag);
+    });
+
+    let media_weak_theme = media_weak.clone();
+    let volume_weak_theme = volume_weak.clone();
+    let settings_weak_theme = settings_weak.clone();
+    settings_ui.on_set_theme(move |theme| {
+        let t = theme.clamp(0, 2) as u8;
+        with_state(|st| {
+            st.config.theme = t;
+            st.config.save();
+        });
+        if let Some(ui) = media_weak_theme.upgrade() {
+            ui.set_theme_mode(t as i32);
+        }
+        if let Some(ui) = volume_weak_theme.upgrade() {
+            ui.set_theme_mode(t as i32);
+        }
+        if let Some(ui) = settings_weak_theme.upgrade() {
+            ui.set_theme_mode(t as i32);
+        }
+    });
+
+    let media_weak_scale = media_weak.clone();
+    let volume_weak_scale = volume_weak.clone();
+    let settings_weak_scale = settings_weak.clone();
+    settings_ui.on_set_ui_scale(move |new_scale| {
+        let clamped = new_scale.clamp(0.75, 1.35);
+        if let Some(ui) = media_weak_scale.upgrade() {
+            ui.set_ui_scale(clamped);
+        }
+        if let Some(ui) = volume_weak_scale.upgrade() {
+            ui.set_ui_scale(clamped);
+        }
+        if let Some(ui) = settings_weak_scale.upgrade() {
+            ui.set_ui_scale(clamped);
+        }
+        with_state(|st| {
+            st.config.ui_scale = clamped;
+            st.config.save();
+            show_media_flyout(st, &media_weak_scale, &volume_weak_scale);
+            show_volume_flyout(st, &volume_weak_scale);
+        });
+    });
+
+    let settings_weak_vol_media = settings_weak.clone();
+    settings_ui.on_toggle_show_volume_on_media(move || {
+        let mut next = true;
+        with_state(|st| {
+            next = !st.config.show_volume_on_media;
+            st.config.show_volume_on_media = next;
+            st.config.save();
+        });
+        if let Some(ui) = settings_weak_vol_media.upgrade() {
+            ui.set_show_volume_on_media(next);
+        }
+    });
+
+    let replace_osd_settings = replace_osd_enabled.clone();
+    let settings_weak_osd = settings_weak.clone();
+    settings_ui.on_toggle_replace_osd(move || {
+        let next = !replace_osd_settings.load(Ordering::Relaxed);
+        replace_osd_settings.store(next, Ordering::Relaxed);
+        with_state(|st| {
+            st.config.replace_osd = next;
+            st.config.save();
+        });
+        if let Some(ui) = settings_weak_osd.upgrade() {
+            ui.set_replace_osd(next);
+        }
+    });
+
+    let settings_weak_follow = settings_weak.clone();
+    settings_ui.on_toggle_follow_monitor(move || {
+        let mut next = false;
+        with_state(|st| {
+            next = !st.config.follow_cursor_monitor;
+            st.config.follow_cursor_monitor = next;
+            st.config.save();
+        });
+        if let Some(ui) = settings_weak_follow.upgrade() {
+            ui.set_follow_cursor_monitor(next);
+        }
+    });
+
+    let settings_weak_auto = settings_weak.clone();
+    settings_ui.on_toggle_autostart(move || {
+        let next = !tray::is_autostart_enabled();
+        let _ = tray::set_autostart(next);
+        if let Some(ui) = settings_weak_auto.upgrade() {
+            ui.set_start_with_windows(tray::is_autostart_enabled());
+        }
+    });
+
+    let settings_weak_reset = settings_weak.clone();
+    settings_ui.on_reset_position(move || {
+        with_state(|st| {
+            let default_pos = (16.0 * st.scale).round() as i32;
+            st.anchor_x = default_pos;
+            st.anchor_y = default_pos;
+            st.has_custom_pos = false;
+            st.config.anchor_x = None;
+            st.config.anchor_y = None;
+            st.config.follow_cursor_monitor = false;
+            st.config.save();
+            if st.media_visible {
+                if let Some(hwnd) = st.media_hwnd {
+                    let (mw, mh) = media_phys_size(st.scale, st.config.ui_scale);
+                    move_and_size(hwnd, st.anchor_x, st.anchor_y, mw, mh);
+                }
+            }
+            if st.volume_visible {
+                if let Some(hwnd) = st.volume_hwnd {
+                    let (vw, vh) = volume_phys_size(st.scale, st.config.ui_scale);
+                    move_and_size(hwnd, st.anchor_x, volume_y_for_state(st), vw, vh);
+                }
+            }
+        });
+        if let Some(ui) = settings_weak_reset.upgrade() {
+            ui.set_follow_cursor_monitor(false);
+        }
+    });
+
+    settings_ui.on_quit_app(move || {
+        let _ = slint::quit_event_loop();
     });
 
     let hide_timer = Timer::default();
     let media_weak_hide = media_weak.clone();
     let volume_weak_hide = volume_weak.clone();
     hide_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
-        let hovered = media_weak_hide
+        let media_hovered = media_weak_hide
             .upgrade()
             .map(|u| u.get_hovered())
-            .unwrap_or(false)
-            || volume_weak_hide
-                .upgrade()
-                .map(|u| u.get_hovered())
-                .unwrap_or(false);
+            .unwrap_or(false);
+        let volume_hovered = volume_weak_hide
+            .upgrade()
+            .map(|u| u.get_hovered())
+            .unwrap_or(false);
 
         with_state(|st| {
             let now = Instant::now();
+            if st.is_pinned {
+                if volume_hovered || st.is_dragging {
+                    st.was_volume_hovered = true;
+                    if st.volume_visible {
+                        st.volume_deadline = Some(now + HOVER_LEAVE_DURATION);
+                    }
+                    return;
+                }
+                if st.was_volume_hovered {
+                    st.was_volume_hovered = false;
+                    if st.volume_visible {
+                        st.volume_deadline = Some(now + HOVER_LEAVE_DURATION);
+                    }
+                }
+                if st.volume_visible {
+                    if let Some(dl) = st.volume_deadline {
+                        if now >= dl {
+                            hide_volume_flyout(st);
+                        }
+                    }
+                }
+                return;
+            }
+
+            let hovered = media_hovered || volume_hovered;
             if hovered || st.is_dragging {
                 st.was_hovered = true;
-                if st.media_visible || st.volume_visible {
-                    st.hide_deadline = Some(now + HOVER_LEAVE_DURATION);
+                if st.media_visible {
+                    st.media_deadline = Some(now + HOVER_LEAVE_DURATION);
+                }
+                if st.volume_visible {
+                    st.volume_deadline = Some(now + HOVER_LEAVE_DURATION);
                 }
                 return;
             }
             if st.was_hovered {
                 st.was_hovered = false;
-                if st.media_visible || st.volume_visible {
-                    st.hide_deadline = Some(now + HOVER_LEAVE_DURATION);
+                if st.media_visible {
+                    st.media_deadline = Some(now + HOVER_LEAVE_DURATION);
+                }
+                if st.volume_visible {
+                    st.volume_deadline = Some(now + HOVER_LEAVE_DURATION);
                 }
             }
 
-            if let Some(dl) = st.hide_deadline {
-                if now >= dl {
-                    if st.volume_visible {
+            if st.volume_visible {
+                if let Some(dl) = st.volume_deadline {
+                    if now >= dl {
                         hide_volume_flyout(st);
                     }
-                    if !st.is_pinned && st.media_visible {
+                }
+            }
+            if st.media_visible {
+                if let Some(dl) = st.media_deadline {
+                    if now >= dl {
                         hide_media_flyout(st, &media_weak_hide, &volume_weak_hide);
                     }
-                    st.hide_deadline = None;
                 }
             }
         });
@@ -874,8 +1145,10 @@ fn main() {
     let tray_timer = Timer::default();
     let media_weak_tray = media_weak.clone();
     let volume_weak_tray = volume_weak.clone();
-    let replace_osd_tray = replace_osd_enabled.clone();
-    let tray_ref = tray_handle.clone();
+    let settings_weak_tray = settings_weak.clone();
+    let show_hide_id = tray_handle.show_hide_id.clone();
+    let settings_id = tray_handle.settings_id.clone();
+    let quit_id = tray_handle.quit_id.clone();
 
     tray_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
         while let Ok(tray_ev) = TrayIconEvent::receiver().try_recv() {
@@ -893,17 +1166,18 @@ fn main() {
                         if st.media_visible {
                             hide_media_flyout(st, &media_weak_tray, &volume_weak_tray);
                         }
-                        st.hide_deadline = None;
                     } else {
                         show_media_flyout(st, &media_weak_tray, &volume_weak_tray);
-                        show_volume_flyout(st, &volume_weak_tray);
+                        if st.config.show_volume_on_media {
+                            show_volume_flyout(st, &volume_weak_tray);
+                        }
                     }
                 });
             }
         }
 
         while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == tray_ref.show_hide_id {
+            if event.id == show_hide_id {
                 with_state(|st| {
                     if st.media_visible || st.volume_visible {
                         if st.volume_visible {
@@ -912,93 +1186,18 @@ fn main() {
                         if st.media_visible {
                             hide_media_flyout(st, &media_weak_tray, &volume_weak_tray);
                         }
-                        st.hide_deadline = None;
                     } else {
                         show_media_flyout(st, &media_weak_tray, &volume_weak_tray);
                         show_volume_flyout(st, &volume_weak_tray);
                     }
                 });
-            } else if event.id == *tray_ref.theme_dynamic_item.id() {
+            } else if event.id == settings_id {
                 with_state(|st| {
-                    st.config.theme = 0;
-                    st.config.save();
-                });
-                tray_ref.set_theme_checks(0);
-                if let Some(ui) = media_weak_tray.upgrade() {
-                    ui.set_theme_mode(0);
-                }
-                if let Some(ui) = volume_weak_tray.upgrade() {
-                    ui.set_theme_mode(0);
-                }
-            } else if event.id == *tray_ref.theme_frosted_item.id() {
-                with_state(|st| {
-                    st.config.theme = 1;
-                    st.config.save();
-                });
-                tray_ref.set_theme_checks(1);
-                if let Some(ui) = media_weak_tray.upgrade() {
-                    ui.set_theme_mode(1);
-                }
-                if let Some(ui) = volume_weak_tray.upgrade() {
-                    ui.set_theme_mode(1);
-                }
-            } else if event.id == *tray_ref.theme_midnight_item.id() {
-                with_state(|st| {
-                    st.config.theme = 2;
-                    st.config.save();
-                });
-                tray_ref.set_theme_checks(2);
-                if let Some(ui) = media_weak_tray.upgrade() {
-                    ui.set_theme_mode(2);
-                }
-                if let Some(ui) = volume_weak_tray.upgrade() {
-                    ui.set_theme_mode(2);
-                }
-            } else if event.id == *tray_ref.follow_monitor_item.id() {
-                let mut new_val = false;
-                with_state(|st| {
-                    new_val = !st.config.follow_cursor_monitor;
-                    st.config.follow_cursor_monitor = new_val;
-                    st.config.save();
-                });
-                tray_ref.follow_monitor_item.set_checked(new_val);
-            } else if event.id == tray_ref.reset_pos_id {
-                with_state(|st| {
-                    let default_pos = (16.0 * st.scale).round() as i32;
-                    st.anchor_x = default_pos;
-                    st.anchor_y = default_pos;
-                    st.has_custom_pos = false;
-                    st.config.anchor_x = None;
-                    st.config.anchor_y = None;
-                    st.config.follow_cursor_monitor = false;
-                    st.config.save();
-                    if st.media_visible {
-                        if let Some(hwnd) = st.media_hwnd {
-                            let (mw, mh) = media_phys_size(st.scale);
-                            move_and_size(hwnd, st.anchor_x, st.anchor_y, mw, mh);
-                        }
-                    }
-                    if st.volume_visible {
-                        if let Some(hwnd) = st.volume_hwnd {
-                            let (vw, vh) = volume_phys_size(st.scale);
-                            move_and_size(hwnd, st.anchor_x, volume_y_for_state(st), vw, vh);
-                        }
+                    if let Some(hwnd) = ensure_settings_hwnd(st, &settings_weak_tray) {
+                        center_and_show_window(hwnd, 420.0, 500.0, st.scale);
                     }
                 });
-                tray_ref.follow_monitor_item.set_checked(false);
-            } else if event.id == *tray_ref.replace_osd_item.id() {
-                let next = !replace_osd_tray.load(Ordering::Relaxed);
-                replace_osd_tray.store(next, Ordering::Relaxed);
-                tray_ref.replace_osd_item.set_checked(next);
-                with_state(|st| {
-                    st.config.replace_osd = next;
-                    st.config.save();
-                });
-            } else if event.id == *tray_ref.autostart_item.id() {
-                let next = !tray::is_autostart_enabled();
-                let _ = tray::set_autostart(next);
-                tray_ref.autostart_item.set_checked(tray::is_autostart_enabled());
-            } else if event.id == tray_ref.quit_id {
+            } else if event.id == quit_id {
                 let _ = slint::quit_event_loop();
             }
         }

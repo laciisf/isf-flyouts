@@ -1,7 +1,7 @@
 use core::ffi::c_void;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
-use windows::core::{s, w};
+use windows::core::{s, w, PCSTR};
 use windows::Win32::Foundation::{COLORREF, GetLastError, SetLastError, HWND, POINT, WIN32_ERROR};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
@@ -9,14 +9,14 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_SYSMENU,
+    GetCursorPos, GetWindowLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, HWND_TOPMOST,
+    LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -232,6 +232,119 @@ pub fn get_cursor_pos() -> Option<(i32, i32)> {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_ok() {
             Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+}
+
+pub fn enable_dark_mode_menus() {
+    unsafe {
+        let uxtheme = GetModuleHandleW(w!("uxtheme.dll")).or_else(|_| LoadLibraryW(w!("uxtheme.dll")));
+        if let Ok(hmod) = uxtheme {
+            if let Some(proc) = GetProcAddress(hmod, PCSTR(135usize as *const u8)) {
+                let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 =
+                    std::mem::transmute(proc);
+                let _ = set_preferred_app_mode(2);
+            }
+            if let Some(proc) = GetProcAddress(hmod, PCSTR(136usize as *const u8)) {
+                let flush_menu_themes: unsafe extern "system" fn() = std::mem::transmute(proc);
+                flush_menu_themes();
+            }
+        }
+    }
+}
+
+pub fn configure_settings_hwnd(window: &slint::Window) -> Option<(HWND, f32)> {
+    let (hwnd, scale) = get_hwnd_and_scale(window)?;
+    let phys_w = (420.0 * scale).round().max(1.0) as i32;
+    let phys_h = (500.0 * scale).round().max(1.0) as i32;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let new_base_style = style & !(WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+        let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_base_style as isize);
+
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+        let dark_mode: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_mode as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let corner_pref: i32 = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner_pref as *const i32 as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let border_none: u32 = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const u32 as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+
+        if let Ok(user32) = GetModuleHandleW(w!("user32.dll")) {
+            if let Some(proc) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) {
+                let set_wca: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
+                let mut policy = AccentPolicy {
+                    accent_state: ACCENT_ENABLE_BLURBEHIND,
+                    accent_flags: 0,
+                    gradient_color: 0,
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: WCA_ACCENT_POLICY,
+                    pv_data: &mut policy as *mut AccentPolicy as *mut c_void,
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd, &mut data);
+            }
+        }
+
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            phys_w,
+            phys_h,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    Some((hwnd, scale))
+}
+
+pub fn center_and_show_window(hwnd: HWND, logical_w: f32, logical_h: f32, scale: f32) {
+    let phys_w = (logical_w * scale).round().max(1.0) as i32;
+    let phys_h = (logical_h * scale).round().max(1.0) as i32;
+    let (left, top, right, bottom) = cursor_monitor_work_area().unwrap_or((0, 0, 1920, 1080));
+    let x = left + ((right - left - phys_w) / 2).max(0);
+    let y = top + ((bottom - top - phys_h) / 2).max(0);
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOP, x, y, phys_w, phys_h, SWP_SHOWWINDOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+pub fn get_window_pos(hwnd: HWND) -> Option<(i32, i32)> {
+    unsafe {
+        let mut rc = windows::Win32::Foundation::RECT::default();
+        if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc).is_ok() {
+            Some((rc.left, rc.top))
         } else {
             None
         }
