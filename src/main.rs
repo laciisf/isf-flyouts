@@ -578,7 +578,6 @@ fn main() {
 
     media_ui.show().expect("init media window");
     volume_ui.show().expect("init volume window");
-    settings_ui.show().expect("init settings window");
 
     let cfg = AppConfig::load();
     let media_hwnd = configure_flyout_window(
@@ -593,7 +592,7 @@ fn main() {
         50.0 * cfg.ui_scale,
     )
     .map(|(h, _)| h);
-    let settings_hwnd = configure_settings_hwnd(settings_ui.window()).map(|(h, _)| h);
+    let settings_hwnd = None;
     let scale = media_ui.window().scale_factor();
     let default_pos = (16.0 * scale).round() as i32;
     let has_custom_pos = cfg.anchor_x.is_some() && cfg.anchor_y.is_some();
@@ -663,12 +662,10 @@ fn main() {
 
     let media_weak_init = media_weak.clone();
     let volume_weak_init = volume_weak.clone();
-    let settings_weak_init = settings_weak.clone();
     Timer::single_shot(Duration::ZERO, move || {
         with_state(|st| {
             let _ = ensure_media_hwnd(st, &media_weak_init);
             let _ = ensure_volume_hwnd(st, &volume_weak_init);
-            let _ = ensure_settings_hwnd(st, &settings_weak_init);
         });
     });
 
@@ -923,7 +920,11 @@ fn main() {
         CloseRequestResponse::HideWindow
     });
 
+    let settings_weak_close = settings_weak.clone();
     settings_ui.on_close_settings(move || {
+        if let Some(s_ui) = settings_weak_close.upgrade() {
+            let _ = s_ui.hide();
+        }
         with_state(|st| {
             if let Some(hwnd) = st.settings_hwnd {
                 hide_flyout(hwnd);
@@ -1192,6 +1193,9 @@ fn main() {
                     }
                 });
             } else if event.id == settings_id {
+                if let Some(s_ui) = settings_weak_tray.upgrade() {
+                    let _ = s_ui.show();
+                }
                 with_state(|st| {
                     if let Some(hwnd) = ensure_settings_hwnd(st, &settings_weak_tray) {
                         center_and_show_window(hwnd, 420.0, 500.0, st.scale);

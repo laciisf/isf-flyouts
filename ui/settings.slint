@@ -81,7 +81,9 @@ export component SettingsWindow inherits Window {
                 background: transparent;
 
                 TouchArea {
-                    width: 100%;
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width - 48px;
                     height: 100%;
                     pointer-event(event) => {
                         if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
@@ -98,6 +100,8 @@ export component SettingsWindow inherits Window {
                 }
 
                 HorizontalLayout {
+                    width: 100%;
+                    height: 100%;
                     padding-left: 18px;
                     padding-right: 12px;
                     alignment: space-between;

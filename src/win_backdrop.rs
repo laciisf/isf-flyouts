@@ -1,8 +1,11 @@
+use crate::tray::create_app_icon_rgba;
 use core::ffi::c_void;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
 use windows::core::{s, w, PCSTR};
-use windows::Win32::Foundation::{COLORREF, GetLastError, SetLastError, HWND, POINT, WIN32_ERROR};
+use windows::Win32::Foundation::{
+    COLORREF, GetLastError, SetLastError, HWND, LPARAM, POINT, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
 };
@@ -12,11 +15,12 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, HWND_TOPMOST,
-    LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+    CreateIcon, GetCursorPos, GetWindowLongPtrW, SendMessageW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+    GWL_STYLE, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, LWA_ALPHA, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WM_SETICON,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -312,6 +316,16 @@ pub fn configure_settings_hwnd(window: &slint::Window) -> Option<(HWND, f32)> {
                 };
                 let _ = set_wca(hwnd, &mut data);
             }
+        }
+
+        let mut bgra = create_app_icon_rgba();
+        for chunk in bgra.chunks_exact_mut(4) {
+            chunk.swap(0, 2);
+        }
+        let and_mask = vec![0u8; (32 * 32) / 8];
+        if let Ok(hicon) = CreateIcon(None, 32, 32, 1, 32, and_mask.as_ptr(), bgra.as_ptr()) {
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(hicon.0 as isize));
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(hicon.0 as isize));
         }
 
         let _ = SetWindowPos(

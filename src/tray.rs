@@ -18,7 +18,7 @@ pub struct TrayHandle {
     pub quit_id: MenuId,
 }
 
-fn create_tray_icon() -> Icon {
+pub fn create_app_icon_rgba() -> Vec<u8> {
     let size = 32usize;
     let mut rgba = vec![0u8; size * size * 4];
     let center = 15.5f32;
@@ -27,22 +27,30 @@ fn create_tray_icon() -> Icon {
         for x in 0..size {
             let dx = (x as f32 - center).abs();
             let dy = (y as f32 - center).abs();
-            let r = 6.0f32;
-            let qx = (dx - (12.0 - r)).max(0.0);
-            let qy = (dy - (12.0 - r)).max(0.0);
+            let r = 7.0f32;
+            let qx = (dx - (13.0 - r)).max(0.0);
+            let qy = (dy - (13.0 - r)).max(0.0);
             let dist = (qx * qx + qy * qy).sqrt() - r;
 
             let idx = (y * size + x) * 4;
             if dist <= 0.5 {
                 let alpha = ((0.5 - dist).clamp(0.0, 1.0) * 255.0) as u8;
-                rgba[idx] = 36;
-                rgba[idx + 1] = 40;
-                rgba[idx + 2] = 52;
-                rgba[idx + 3] = alpha;
+                let border = dist > -1.0;
+                if border {
+                    rgba[idx] = 130;
+                    rgba[idx + 1] = 175;
+                    rgba[idx + 2] = 255;
+                    rgba[idx + 3] = ((alpha as f32) * 0.55) as u8;
+                } else {
+                    rgba[idx] = 22;
+                    rgba[idx + 1] = 26;
+                    rgba[idx + 2] = 38;
+                    rgba[idx + 3] = alpha;
+                }
 
-                let in_bar1 = (8..=11).contains(&x) && (16..=22).contains(&y);
-                let in_bar2 = (14..=17).contains(&x) && (10..=22).contains(&y);
-                let in_bar3 = (20..=23).contains(&x) && (13..=22).contains(&y);
+                let in_bar1 = (8..=10).contains(&x) && (15..=22).contains(&y);
+                let in_bar2 = (14..=17).contains(&x) && (9..=22).contains(&y);
+                let in_bar3 = (21..=23).contains(&x) && (12..=22).contains(&y);
                 if in_bar1 || in_bar2 || in_bar3 {
                     rgba[idx] = 255;
                     rgba[idx + 1] = 255;
@@ -53,7 +61,11 @@ fn create_tray_icon() -> Icon {
         }
     }
 
-    Icon::from_rgba(rgba, size as u32, size as u32).expect("tray icon")
+    rgba
+}
+
+fn create_tray_icon() -> Icon {
+    Icon::from_rgba(create_app_icon_rgba(), 32, 32).expect("tray icon")
 }
 
 pub fn is_autostart_enabled() -> bool {
