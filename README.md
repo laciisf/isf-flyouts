@@ -1,4 +1,4 @@
-# isf-flyouts
+# ISF-FlyOut
 
 A lightweight, native Windows 11 glassmorphic Media & Volume Flyout written in Rust and Slint.
 

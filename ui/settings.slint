@@ -1,43 +1,111 @@
 component ToggleSwitch inherits Rectangle {
     in property <bool> checked: false;
+    in property <int> theme_mode: 0;
+    in property <color> accent_color: #4A6FA5;
     callback toggled();
 
     width: 38px;
     height: 20px;
     border-radius: 10px;
-    background: root.checked ? #6EA8FE : #FFFFFF20;
+    background: root.checked
+        ? (root.theme_mode == 0 ? root.accent_color.with-alpha(0.68) : #FFFFFF48)
+        : #FFFFFF1A;
+    border-width: 1px;
+    border-color: root.checked ? #FFFFFF55 : #FFFFFF26;
     animate background { duration: 140ms; }
 
     Rectangle {
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: #FFFFFF;
-        y: 3px;
-        x: root.checked ? 21px : 3px;
+        width: 14px; height: 14px; border-radius: 7px;
+        background: root.checked ? #FFFFFF : #FFFFFFCC;
+        y: 2px;
+        x: root.checked ? 20px : 2px;
         animate x { duration: 140ms; }
     }
-
     TouchArea {
-        width: 100%;
-        height: 100%;
-        mouse-cursor: pointer;
-        clicked => {
-            root.toggled();
-        }
+        width: 100%; height: 100%; mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+component ThemePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    horizontal-stretch: 1;
+    border-radius: 10px;
+    background: root.active ? #FFFFFF24 : (touch.has-hover ? #FFFFFF14 : #FFFFFF0A);
+    border-width: 1px;
+    border-color: root.active ? #FFFFFF48 : #FFFFFF1C;
+    animate background { duration: 120ms; }
+
+    Text {
+        text: root.label; font-size: 12px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? #FFFFFF : #FFFFFFCC;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%; height: 100%; mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger: false;
+    in property <length> font_sz: 12px;
+    callback clicked();
+
+    border-radius: self.height / 2;
+    background: root.danger
+        ? (touch.has-hover ? #FF5C5C38 : #FF5C5C20)
+        : (touch.has-hover ? #FFFFFF24 : #FFFFFF14);
+    border-width: 1px;
+    border-color: root.danger ? #FF5C5C44 : #FFFFFF26;
+    animate background { duration: 120ms; }
+
+    Text {
+        text: root.label; font-size: root.font_sz;
+        font-weight: root.danger ? 600 : 500;
+        color: root.danger ? #FF9A9A : #FFFFFF;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%; height: 100%; mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ToggleRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> checked: false;
+    in property <int> theme_mode: 0;
+    in property <color> accent_color: #4A6FA5;
+    callback toggled();
+
+    alignment: space-between;
+    height: 24px;
+    Text { text: root.label; font-size: 12.5px; color: #FFFFFFEE; vertical-alignment: center; }
+    ToggleSwitch {
+        y: (parent.height - self.height) / 2;
+        checked: root.checked; theme_mode: root.theme_mode; accent_color: root.accent_color;
+        toggled => { root.toggled(); }
     }
 }
 
 export component SettingsWindow inherits Window {
     width: 420px;
-    height: 500px;
+    height: 584px;
     no-frame: true;
     background: transparent;
-    title: "isf-flyouts Settings";
+    title: "ISF-FlyOut Settings";
 
+    in property <color> accent_color: #4A6FA5;
     in-out property <int> theme_mode: 0;
     in-out property <float> ui_scale: 1.0;
     in-out property <bool> show_volume_on_media: true;
+    in-out property <bool> prioritise_spotify: false;
     in-out property <bool> replace_osd: true;
     in-out property <bool> follow_cursor_monitor: false;
     in-out property <bool> start_with_windows: false;
@@ -49,6 +117,7 @@ export component SettingsWindow inherits Window {
     callback set_theme(int);
     callback set_ui_scale(float);
     callback toggle_show_volume_on_media();
+    callback toggle_prioritise_spotify();
     callback toggle_replace_osd();
     callback toggle_follow_monitor();
     callback toggle_autostart();
@@ -56,322 +125,162 @@ export component SettingsWindow inherits Window {
     callback quit_app();
 
     Rectangle {
-        width: 100%;
-        height: 100%;
-        border-radius: 8px;
-        background: #0E1118E8;
+        width: 100%; height: 100%; border-radius: 8px; clip: true;
+        background: root.theme_mode == 5
+            ? @linear-gradient(135deg, #2E112078 0%, #1E122674 52%, #2F1C146E 100%)
+            : (root.theme_mode == 4
+                ? @linear-gradient(135deg, #1B123A78 0%, #0E1D3F74 52%, #0B2D3E6E 100%)
+                : (root.theme_mode == 3
+                    ? @linear-gradient(135deg, #05060ACC 0%, #090B11C4 60%, #0E111AB8 100%)
+                    : (root.theme_mode == 2
+                        ? @linear-gradient(135deg, #0A0D1452 0%, #0A0D1466 55%, #161C2B4A 100%)
+                        : (root.theme_mode == 1
+                            ? @linear-gradient(135deg, #FFFFFF34 0%, #FFFFFF14 45%, #E8EEF812 100%)
+                            : @linear-gradient(135deg, #FFFFFF2A 0%, #FFFFFF0E 38%, #0C101A26 76%, #FFFFFF1A 100%)))));
         border-width: 1px;
-        border-color: #FFFFFF22;
-        clip: true;
+        border-color: root.theme_mode == 5
+            ? @linear-gradient(135deg, #FDA4AF55 0%, #FDBA7428 50%, #FDA4AF38 100%)
+            : (root.theme_mode == 4
+                ? @linear-gradient(135deg, #C4B5FD55 0%, #67E8F928 50%, #C4B5FD38 100%)
+                : (root.theme_mode == 3
+                    ? @linear-gradient(135deg, #FFFFFF30 0%, #FFFFFF14 50%, #FFFFFF24 100%)
+                    : (root.theme_mode == 2
+                        ? @linear-gradient(135deg, #FFFFFF48 0%, #FFFFFF18 50%, #FFFFFF2C 100%)
+                        : @linear-gradient(135deg, #FFFFFF72 0%, #FFFFFF24 45%, #FFFFFF14 75%, #FFFFFF42 100%))));
+
+        if root.theme_mode == 0: Rectangle {
+            width: 100%; height: 100%;
+            background: @linear-gradient(135deg, root.accent_color.with-alpha(0.14) 0%, #00000000 68%);
+        }
 
         Rectangle {
-            x: 0px;
-            y: 0px;
+            x: 0px; y: 0px; width: 100%; height: 1px;
+            background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF66 50%, #FFFFFF00 100%);
+        }
+
+        TouchArea {
             width: 100%;
-            height: 1px;
-            background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF44 50%, #FFFFFF00 100%);
+            height: 100%;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) { root.drag_start(); }
+                else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) { root.drag_end(); }
+            }
+            moved => { if (self.pressed) { root.drag_move(); } }
         }
 
         VerticalLayout {
-            padding: 0px;
-            spacing: 0px;
+            padding: 0px; spacing: 0px;
 
             Rectangle {
-                height: 48px;
-                background: transparent;
-
-                TouchArea {
-                    x: 0px;
-                    y: 0px;
-                    width: parent.width - 48px;
-                    height: 100%;
-                    pointer-event(event) => {
-                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                            root.drag_start();
-                        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
-                            root.drag_end();
-                        }
-                    }
-                    moved => {
-                        if (self.pressed) {
-                            root.drag_move();
-                        }
-                    }
-                }
-
+                height: 48px; background: transparent;
                 HorizontalLayout {
-                    width: 100%;
-                    height: 100%;
-                    padding-left: 18px;
-                    padding-right: 12px;
-                    alignment: space-between;
-
+                    width: 100%; height: 100%; padding-left: 18px; padding-right: 12px; alignment: space-between;
                     HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-
-                        Text {
-                            text: "isf-flyouts";
-                            font-size: 15px;
-                            font-weight: 700;
-                            color: #FFFFFF;
-                            vertical-alignment: center;
+                        spacing: 8px; alignment: start;
+                        Rectangle {
+                            width: 26px; height: 100%;
+                            Image {
+                                source: @image-url("../assets/icon.png");
+                                width: 26px; height: 26px;
+                                image-fit: contain;
+                                y: (parent.height - self.height) / 2 + 2px;
+                            }
                         }
-
-                        Text {
-                            text: "Settings";
-                            font-size: 12px;
-                            font-weight: 400;
-                            color: #FFFFFF7A;
-                            vertical-alignment: center;
-                        }
+                        Text { text: "ISF-FlyOut"; font-size: 15px; font-weight: 700; color: #FFFFFF; vertical-alignment: center; }
+                        Text { text: "By Laciisf & Pexo"; font-size: 12px; font-weight: 400; color: #FFFFFF99; vertical-alignment: center; }
                     }
-
                     Rectangle {
-                        width: 28px;
-                        height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 14px;
-                        background: close-touch.has-hover ? #FFFFFF1F : transparent;
+                        width: 28px; height: 28px; y: (parent.height - self.height) / 2; border-radius: 14px;
+                        background: close-touch.has-hover ? #FFFFFF24 : transparent;
                         animate background { duration: 120ms; }
-
                         Path {
-                            width: 12px;
-                            height: 12px;
-                            x: (parent.width - self.width) / 2;
-                            y: (parent.height - self.height) / 2;
-                            fill: close-touch.has-hover ? #FFFFFF : #FFFFFF99;
-                            viewbox-width: 24;
-                            viewbox-height: 24;
+                            width: 12px; height: 12px;
+                            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                            fill: close-touch.has-hover ? #FFFFFF : #FFFFFFBB;
+                            viewbox-width: 24; viewbox-height: 24;
                             commands: "M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12 5.7 16.89a1 1 0 1 0 1.41 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z";
                         }
-
                         close-touch := TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.close_settings();
-                            }
+                            width: 100%; height: 100%; mouse-cursor: pointer;
+                            clicked => { root.close_settings(); }
                         }
                     }
                 }
             }
 
             VerticalLayout {
-                padding-left: 18px;
-                padding-right: 18px;
-                padding-top: 4px;
-                padding-bottom: 18px;
-                spacing: 14px;
-                vertical-stretch: 1;
+                padding-left: 18px; padding-right: 18px; padding-top: 4px; padding-bottom: 18px;
+                spacing: 14px; vertical-stretch: 1;
 
                 Rectangle {
                     border-radius: 10px;
-                    background: #FFFFFF0A;
+                    background: root.theme_mode == 2 ? #00000024 : #FFFFFF0E;
                     border-width: 1px;
-                    border-color: #FFFFFF14;
+                    border-color: root.theme_mode == 2 ? #FFFFFF1A : #FFFFFF24;
 
                     VerticalLayout {
-                        padding: 14px;
-                        spacing: 12px;
-
-                        Text {
-                            text: "Appearance";
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: #FFFFFF99;
-                        }
+                        padding: 14px; spacing: 12px;
+                        Text { text: "Appearance"; font-size: 11.5px; font-weight: 700; color: #FFFFFFAA; }
 
                         VerticalLayout {
                             spacing: 6px;
-
-                            Text {
-                                text: "Theme";
-                                font-size: 12.5px;
-                                color: #FFFFFFDD;
-                            }
-
-                            HorizontalLayout {
+                            Text { text: "Theme"; font-size: 12.5px; color: #FFFFFFEE; }
+                            VerticalLayout {
                                 spacing: 8px;
-                                height: 32px;
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 7px;
-                                    background: root.theme_mode == 0 ? #FFFFFF24 : (t0-touch.has-hover ? #FFFFFF14 : #FFFFFF08);
-                                    border-width: 1px;
-                                    border-color: root.theme_mode == 0 ? #FFFFFF44 : #FFFFFF12;
-                                    animate background { duration: 120ms; }
-
-                                    Text {
-                                        text: "Dynamic";
-                                        font-size: 12px;
-                                        font-weight: root.theme_mode == 0 ? 600 : 400;
-                                        color: root.theme_mode == 0 ? #FFFFFF : #FFFFFFBB;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-
-                                    t0-touch := TouchArea {
-                                        width: 100%;
-                                        height: 100%;
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.set_theme(0);
-                                        }
-                                    }
+                                HorizontalLayout {
+                                    spacing: 8px; height: 30px;
+                                    ThemePill { label: "Dynamic"; active: root.theme_mode == 0; clicked => { root.set_theme(0); } }
+                                    ThemePill { label: "Frosted"; active: root.theme_mode == 1; clicked => { root.set_theme(1); } }
+                                    ThemePill { label: "Midnight"; active: root.theme_mode == 2; clicked => { root.set_theme(2); } }
                                 }
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 7px;
-                                    background: root.theme_mode == 1 ? #FFFFFF24 : (t1-touch.has-hover ? #FFFFFF14 : #FFFFFF08);
-                                    border-width: 1px;
-                                    border-color: root.theme_mode == 1 ? #FFFFFF44 : #FFFFFF12;
-                                    animate background { duration: 120ms; }
-
-                                    Text {
-                                        text: "Frosted";
-                                        font-size: 12px;
-                                        font-weight: root.theme_mode == 1 ? 600 : 400;
-                                        color: root.theme_mode == 1 ? #FFFFFF : #FFFFFFBB;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-
-                                    t1-touch := TouchArea {
-                                        width: 100%;
-                                        height: 100%;
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.set_theme(1);
-                                        }
-                                    }
-                                }
-
-                                Rectangle {
-                                    horizontal-stretch: 1;
-                                    border-radius: 7px;
-                                    background: root.theme_mode == 2 ? #FFFFFF24 : (t2-touch.has-hover ? #FFFFFF14 : #FFFFFF08);
-                                    border-width: 1px;
-                                    border-color: root.theme_mode == 2 ? #FFFFFF44 : #FFFFFF12;
-                                    animate background { duration: 120ms; }
-
-                                    Text {
-                                        text: "Midnight";
-                                        font-size: 12px;
-                                        font-weight: root.theme_mode == 2 ? 600 : 400;
-                                        color: root.theme_mode == 2 ? #FFFFFF : #FFFFFFBB;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-
-                                    t2-touch := TouchArea {
-                                        width: 100%;
-                                        height: 100%;
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            root.set_theme(2);
-                                        }
-                                    }
+                                HorizontalLayout {
+                                    spacing: 8px; height: 30px;
+                                    ThemePill { label: "Obsidian"; active: root.theme_mode == 3; clicked => { root.set_theme(3); } }
+                                    ThemePill { label: "Aurora"; active: root.theme_mode == 4; clicked => { root.set_theme(4); } }
+                                    ThemePill { label: "Sunset"; active: root.theme_mode == 5; clicked => { root.set_theme(5); } }
                                 }
                             }
                         }
 
                         VerticalLayout {
                             spacing: 6px;
-
                             HorizontalLayout {
                                 alignment: space-between;
-
-                                Text {
-                                    text: "Flyout Size";
-                                    font-size: 12.5px;
-                                    color: #FFFFFFDD;
-                                    vertical-alignment: center;
-                                }
-
+                                Text { text: "Flyout Size"; font-size: 12.5px; color: #FFFFFFEE; vertical-alignment: center; }
                                 HorizontalLayout {
-                                    spacing: 10px;
-                                    alignment: end;
-
-                                    Text {
-                                        text: Math.round(root.ui_scale * 100) + "%";
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        color: #FFFFFFEE;
-                                        vertical-alignment: center;
-                                    }
-
-                                    Rectangle {
-                                        width: 42px;
-                                        height: 20px;
-                                        border-radius: 5px;
-                                        background: reset-scale-touch.has-hover ? #FFFFFF1A : transparent;
-
-                                        Text {
-                                            text: "Reset";
-                                            font-size: 11px;
-                                            color: #6EA8FE;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-
-                                        reset-scale-touch := TouchArea {
-                                            width: 100%;
-                                            height: 100%;
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.set_ui_scale(1.0);
-                                            }
-                                        }
-                                    }
+                                    spacing: 8px; alignment: end;
+                                    Text { text: Math.round(root.ui_scale * 100) + "%"; font-size: 12px; font-weight: 600; color: #FFFFFF; vertical-alignment: center; }
+                                    PillButton { width: 44px; height: 22px; label: "Reset"; font_sz: 10.5px; clicked => { root.set_ui_scale(1.0); } }
                                 }
                             }
 
                             Rectangle {
-                                height: 22px;
-                                background: transparent;
-
+                                height: 20px; background: transparent;
                                 Rectangle {
-                                    y: (parent.height - self.height) / 2;
-                                    height: 4px;
-                                    width: 100%;
-                                    border-radius: 2px;
-                                    background: #FFFFFF24;
+                                    y: (parent.height - self.height) / 2; height: 3px; width: 100%;
+                                    border-radius: 1.5px; background: #FFFFFF38;
                                 }
-
                                 Rectangle {
-                                    y: (parent.height - self.height) / 2;
-                                    x: 0px;
-                                    height: 4px;
-                                    width: max(0px, min(parent.width, parent.width * clamp((root.ui_scale - 0.75) / 0.60, 0.0, 1.0)));
-                                    border-radius: 2px;
-                                    background: #6EA8FE;
+                                    y: (parent.height - self.height) / 2; x: 0px; height: 3px;
+                                    width: max(0px, min(parent.width, parent.width * clamp((root.ui_scale - 0.50) / 0.85, 0.0, 1.0)));
+                                    border-radius: 1.5px; background: #FFFFFF;
                                 }
-
                                 Rectangle {
-                                    width: (scale-touch.has-hover || scale-touch.pressed) ? 14px : 12px;
-                                    height: self.width;
-                                    border-radius: self.width / 2;
-                                    background: #FFFFFF;
+                                    width: (scale-touch.has-hover || scale-touch.pressed) ? 12px : 10px;
+                                    height: self.width; border-radius: self.width / 2; background: #FFFFFF;
                                     y: (parent.height - self.height) / 2;
-                                    x: max(0px, min(parent.width - self.width, parent.width * clamp((root.ui_scale - 0.75) / 0.60, 0.0, 1.0) - self.width / 2));
+                                    x: max(0px, min(parent.width - self.width, parent.width * clamp((root.ui_scale - 0.50) / 0.85, 0.0, 1.0) - self.width / 2));
                                 }
-
                                 scale-touch := TouchArea {
-                                    width: 100%;
-                                    height: 100%;
-                                    mouse-cursor: pointer;
+                                    width: 100%; height: 100%; mouse-cursor: pointer;
                                     pointer-event(event) => {
                                         if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
-                                            root.set_ui_scale(0.75 + Math.round(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0) * 12.0) * 0.05);
+                                            root.set_ui_scale(0.50 + Math.round(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0) * 17.0) * 0.05);
                                         }
                                     }
                                     moved => {
                                         if (self.pressed) {
-                                            root.set_ui_scale(0.75 + Math.round(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0) * 12.0) * 0.05);
+                                            root.set_ui_scale(0.50 + Math.round(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0) * 17.0) * 0.05);
                                         }
                                     }
                                 }
@@ -382,149 +291,50 @@ export component SettingsWindow inherits Window {
 
                 Rectangle {
                     border-radius: 10px;
-                    background: #FFFFFF0A;
+                    background: root.theme_mode == 2 ? #00000024 : #FFFFFF0E;
                     border-width: 1px;
-                    border-color: #FFFFFF14;
+                    border-color: root.theme_mode == 2 ? #FFFFFF1A : #FFFFFF24;
 
                     VerticalLayout {
-                        padding: 14px;
-                        spacing: 12px;
-
-                        Text {
-                            text: "Behavior";
-                            font-size: 12px;
-                            font-weight: 700;
-                            color: #FFFFFF99;
+                        padding: 14px; spacing: 12px;
+                        Text { text: "Behavior"; font-size: 11.5px; font-weight: 700; color: #FFFFFFAA; }
+                        ToggleRow {
+                            label: "Show volume bar on media keys"; checked: root.show_volume_on_media;
+                            theme_mode: root.theme_mode; accent_color: root.accent_color;
+                            toggled => { root.toggle_show_volume_on_media(); }
                         }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            height: 24px;
-                            Text {
-                                text: "Show volume bar on media keys";
-                                font-size: 12.5px;
-                                color: #FFFFFFDD;
-                                vertical-alignment: center;
-                            }
-                            ToggleSwitch {
-                                y: (parent.height - self.height) / 2;
-                                checked: root.show_volume_on_media;
-                                toggled => { root.toggle_show_volume_on_media(); }
-                            }
+                        ToggleRow {
+                            label: "Prioritise Spotify"; checked: root.prioritise_spotify;
+                            theme_mode: root.theme_mode; accent_color: root.accent_color;
+                            toggled => { root.toggle_prioritise_spotify(); }
                         }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            height: 24px;
-                            Text {
-                                text: "Replace Windows volume OSD";
-                                font-size: 12.5px;
-                                color: #FFFFFFDD;
-                                vertical-alignment: center;
-                            }
-                            ToggleSwitch {
-                                y: (parent.height - self.height) / 2;
-                                checked: root.replace_osd;
-                                toggled => { root.toggle_replace_osd(); }
-                            }
+                        ToggleRow {
+                            label: "Replace Windows volume OSD"; checked: root.replace_osd;
+                            theme_mode: root.theme_mode; accent_color: root.accent_color;
+                            toggled => { root.toggle_replace_osd(); }
                         }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            height: 24px;
-                            Text {
-                                text: "Follow active monitor";
-                                font-size: 12.5px;
-                                color: #FFFFFFDD;
-                                vertical-alignment: center;
-                            }
-                            ToggleSwitch {
-                                y: (parent.height - self.height) / 2;
-                                checked: root.follow_cursor_monitor;
-                                toggled => { root.toggle_follow_monitor(); }
-                            }
+                        ToggleRow {
+                            label: "Follow active monitor"; checked: root.follow_cursor_monitor;
+                            theme_mode: root.theme_mode; accent_color: root.accent_color;
+                            toggled => { root.toggle_follow_monitor(); }
                         }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            height: 24px;
-                            Text {
-                                text: "Start with Windows";
-                                font-size: 12.5px;
-                                color: #FFFFFFDD;
-                                vertical-alignment: center;
-                            }
-                            ToggleSwitch {
-                                y: (parent.height - self.height) / 2;
-                                checked: root.start_with_windows;
-                                toggled => { root.toggle_autostart(); }
-                            }
+                        ToggleRow {
+                            label: "Start with Windows"; checked: root.start_with_windows;
+                            theme_mode: root.theme_mode; accent_color: root.accent_color;
+                            toggled => { root.toggle_autostart(); }
                         }
                     }
                 }
 
-                Rectangle {
-                    vertical-stretch: 1;
-                }
+                Rectangle { vertical-stretch: 1; }
 
                 HorizontalLayout {
-                    alignment: space-between;
-                    height: 34px;
-
-                    Rectangle {
-                        width: 126px;
-                        height: 34px;
-                        border-radius: 8px;
-                        background: reset-pos-touch.has-hover ? #FFFFFF20 : #FFFFFF12;
-                        border-width: 1px;
-                        border-color: #FFFFFF1A;
-                        animate background { duration: 120ms; }
-
-                        Text {
-                            text: "Reset Position";
-                            font-size: 12px;
-                            font-weight: 500;
-                            color: #FFFFFFEE;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        reset-pos-touch := TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.reset_position();
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        width: 84px;
-                        height: 34px;
-                        border-radius: 8px;
-                        background: quit-touch.has-hover ? #FF5C5C33 : #FF5C5C1C;
-                        border-width: 1px;
-                        border-color: #FF5C5C38;
-                        animate background { duration: 120ms; }
-
-                        Text {
-                            text: "Quit";
-                            font-size: 12px;
-                            font-weight: 600;
-                            color: #FF8A8A;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-
-                        quit-touch := TouchArea {
-                            width: 100%;
-                            height: 100%;
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.quit_app();
-                            }
-                        }
+                    alignment: space-between; height: 34px;
+                    PillButton { width: 128px; height: 34px; label: "Reset Position"; clicked => { root.reset_position(); } }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton { width: 76px; height: 34px; label: "Stop"; clicked => { root.quit_app(); } }
+                        PillButton { width: 76px; height: 34px; label: "Exit"; danger: true; clicked => { root.close_settings(); } }
                     }
                 }
             }

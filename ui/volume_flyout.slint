@@ -1,0 +1,198 @@
+export component VolumeFlyout inherits Window {
+    in property <float> ui_scale: 1.0;
+
+    width: 384px * root.ui_scale;
+    height: 50px * root.ui_scale;
+    no-frame: true;
+    background: transparent;
+
+    in property <float> volume: 0.5;
+    in property <bool> is_muted: false;
+    in property <int> theme_mode: 0;
+
+    out property <bool> hovered: root-touch.has-hover || mute-touch.has-hover || slider-touch.has-hover;
+
+    callback set_volume(float);
+    callback volume_drag_start();
+    callback volume_drag_end(float);
+    callback toggle_mute();
+    callback scroll_volume(float);
+    callback dismiss();
+    callback drag_start();
+    callback drag_move();
+    callback drag_end();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 8px;
+        background: root.theme_mode == 5
+            ? @linear-gradient(135deg, #2E112078 0%, #1E122674 52%, #2F1C146E 100%)
+            : (root.theme_mode == 4
+                ? @linear-gradient(135deg, #1B123A78 0%, #0E1D3F74 52%, #0B2D3E6E 100%)
+                : (root.theme_mode == 3
+                    ? @linear-gradient(135deg, #05060ACC 0%, #090B11C4 60%, #0E111AB8 100%)
+                    : (root.theme_mode == 2
+                        ? @linear-gradient(135deg, #0A0D1452 0%, #0A0D1466 55%, #161C2B4A 100%)
+                        : (root.theme_mode == 1
+                            ? @linear-gradient(135deg, #FFFFFF34 0%, #FFFFFF14 45%, #E8EEF812 100%)
+                            : @linear-gradient(135deg, #FFFFFF2A 0%, #FFFFFF0E 38%, #0C101A26 76%, #FFFFFF1A 100%)))));
+        border-width: 1px;
+        border-color: root.theme_mode == 5
+            ? @linear-gradient(135deg, #FDA4AF55 0%, #FDBA7428 50%, #FDA4AF38 100%)
+            : (root.theme_mode == 4
+                ? @linear-gradient(135deg, #C4B5FD55 0%, #67E8F928 50%, #C4B5FD38 100%)
+                : (root.theme_mode == 3
+                    ? @linear-gradient(135deg, #FFFFFF30 0%, #FFFFFF14 50%, #FFFFFF24 100%)
+                    : (root.theme_mode == 2
+                        ? @linear-gradient(135deg, #FFFFFF48 0%, #FFFFFF18 50%, #FFFFFF2C 100%)
+                        : @linear-gradient(135deg, #FFFFFF72 0%, #FFFFFF24 45%, #FFFFFF14 75%, #FFFFFF42 100%))));
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 1px;
+            background: @linear-gradient(90deg, #FFFFFF00 0%, #FFFFFF66 50%, #FFFFFF00 100%);
+        }
+
+        root-touch := TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                    root.dismiss();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                    root.drag_start();
+                } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                    root.drag_end();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.drag_move();
+                }
+            }
+            scroll-event(event) => {
+                if (event.delta-y > 0px) {
+                    root.scroll_volume(0.02);
+                } else if (event.delta-y < 0px) {
+                    root.scroll_volume(-0.02);
+                }
+                return accept;
+            }
+        }
+
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+            padding-left: 14px * root.ui_scale;
+            padding-right: 14px * root.ui_scale;
+            spacing: 12px * root.ui_scale;
+
+            Rectangle {
+                width: 30px * root.ui_scale;
+                height: 30px * root.ui_scale;
+                y: (parent.height - self.height) / 2;
+                border-radius: 15px * root.ui_scale;
+                background: mute-touch.has-hover ? #FFFFFF24 : transparent;
+                animate background { duration: 120ms; }
+
+                if !root.is_muted: Path {
+                    width: 19px * root.ui_scale;
+                    height: 19px * root.ui_scale;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    fill: mute-touch.has-hover ? #FFFFFF : #FFFFFFBF;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
+                }
+
+                if root.is_muted: Path {
+                    width: 19px * root.ui_scale;
+                    height: 19px * root.ui_scale;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    fill: #FFFFFF88;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z";
+                }
+
+                mute-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.toggle_mute();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 20px * root.ui_scale;
+                y: (parent.height - self.height) / 2;
+                horizontal-stretch: 1;
+                min-width: 160px * root.ui_scale;
+                background: transparent;
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 3px * root.ui_scale;
+                    width: 100%;
+                    border-radius: 1.5px * root.ui_scale;
+                    background: #FFFFFF38;
+                }
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    x: 0px;
+                    height: 3px * root.ui_scale;
+                    width: max(0px, min(parent.width, parent.width * clamp(root.volume, 0.0, 1.0)));
+                    border-radius: 1.5px * root.ui_scale;
+                    background: #FFFFFF;
+                }
+
+                Rectangle {
+                    width: ((slider-touch.has-hover || slider-touch.pressed) ? 12px : 10px) * root.ui_scale;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: #FFFFFF;
+                    y: (parent.height - self.height) / 2;
+                    x: max(0px, min(parent.width - self.width, parent.width * clamp(root.volume, 0.0, 1.0) - self.width / 2));
+                }
+
+                slider-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                            root.volume_drag_start();
+                            root.set_volume(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                        } else if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up) {
+                            root.volume_drag_end(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                        }
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            root.set_volume(clamp(self.mouse-x / max(1px, self.width), 0.0, 1.0));
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: Math.round(clamp(root.volume, 0.0, 1.0) * 100) + "%";
+                font-size: 12px * root.ui_scale;
+                font-weight: 600;
+                color: #FFFFFFDD;
+                width: 36px * root.ui_scale;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

@@ -89,7 +89,27 @@ where
             }
         }
 
-        while let Ok(cmd) = rx.recv() {
+        let mut pending: Option<AudioCommand> = None;
+        loop {
+            let mut cmd = match pending.take() {
+                Some(c) => c,
+                None => match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                },
+            };
+
+            if matches!(cmd, AudioCommand::SetVolume(_)) {
+                while let Ok(next) = rx.try_recv() {
+                    if matches!(next, AudioCommand::SetVolume(_)) {
+                        cmd = next;
+                    } else {
+                        pending = Some(next);
+                        break;
+                    }
+                }
+            }
+
             if endpoint.is_none() {
                 endpoint = bind_endpoint(&callback).ok();
             }
@@ -119,6 +139,9 @@ where
             })();
 
             if res.is_err() {
+                unsafe {
+                    let _ = ep.UnregisterControlChangeNotify(&callback);
+                }
                 endpoint = bind_endpoint(&callback).ok();
             }
         }

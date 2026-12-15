@@ -27,6 +27,7 @@ pub enum MediaCommand {
     Previous,
     Seek(f64),
     SwitchSession,
+    SetPrioritiseSpotify(bool),
     Refresh(MediaRefreshReason),
 }
 
@@ -371,7 +372,13 @@ fn read_snapshot(
     }
 }
 
-pub fn spawn_media_worker<F>(on_snapshot: F) -> Sender<MediaCommand>
+fn is_spotify_session(s: &GlobalSystemMediaTransportControlsSession) -> bool {
+    s.SourceAppUserModelId()
+        .map(|id| id.to_string_lossy().to_lowercase().contains("spotify"))
+        .unwrap_or(false)
+}
+
+pub fn spawn_media_worker<F>(initial_prioritise_spotify: bool, on_snapshot: F) -> Sender<MediaCommand>
 where
     F: Fn(MediaSnapshot) + Send + Sync + 'static,
 {
@@ -409,28 +416,65 @@ where
             Ok(())
         }));
 
+        let mut prioritise_spotify = initial_prioritise_spotify;
         let mut last_art_hash: Option<u64> = None;
-        let mut current_sub: Option<SessionSub> = manager
-            .GetCurrentSession()
-            .ok()
-            .map(|s| SessionSub::new(s, tx_clone.clone()));
+        let mut current_sub: Option<SessionSub> = None;
 
-        let sessions = sessions_list(&manager);
-        let (scount, sidx) =
-            find_session_info(&sessions, current_sub.as_ref().map(|s| &s.session));
-        let initial = read_snapshot(
-            current_sub.as_ref().map(|s| &s.session),
-            scount,
-            sidx,
+        let refresh_and_emit = |manager: &GlobalSystemMediaTransportControlsSessionManager,
+                                current_sub: &mut Option<SessionSub>,
+                                last_art_hash: &mut Option<u64>,
+                                prioritise_spotify: bool,
+                                reason: MediaRefreshReason| {
+            let sessions = sessions_list(manager);
+            let spotify = if prioritise_spotify {
+                sessions.iter().find(|s| is_spotify_session(s)).cloned()
+            } else {
+                None
+            };
+            let (scount, sidx) = if let Some(sp) = spotify {
+                let same = current_sub.as_ref().is_some_and(|sub| sub.session == sp);
+                if !same {
+                    *current_sub = Some(SessionSub::new(sp, tx_clone.clone()));
+                    *last_art_hash = None;
+                }
+                (1, 1)
+            } else {
+                let still_alive = current_sub
+                    .as_ref()
+                    .map(|sub| sessions.iter().any(|s| s == &sub.session))
+                    .unwrap_or(false);
+                if !still_alive {
+                    let fallback = manager.GetCurrentSession().ok();
+                    *current_sub = fallback.map(|s| SessionSub::new(s, tx_clone.clone()));
+                    *last_art_hash = None;
+                }
+                find_session_info(&sessions, current_sub.as_ref().map(|s| &s.session))
+            };
+            let snap = read_snapshot(
+                current_sub.as_ref().map(|s| &s.session),
+                scount,
+                sidx,
+                last_art_hash,
+                reason,
+            );
+            on_snapshot(snap);
+        };
+
+        refresh_and_emit(
+            &manager,
+            &mut current_sub,
             &mut last_art_hash,
+            prioritise_spotify,
             MediaRefreshReason::Initial,
         );
-        on_snapshot(initial);
 
         while let Ok(cmd) = rx.recv() {
             match cmd {
                 MediaCommand::SwitchSession => {
                     let sessions = sessions_list(&manager);
+                    if prioritise_spotify && sessions.iter().any(is_spotify_session) {
+                        continue;
+                    }
                     if sessions.len() > 1 {
                         let cur_idx = current_sub
                             .as_ref()
@@ -450,27 +494,25 @@ where
                         on_snapshot(snap);
                     }
                 }
-                MediaCommand::Refresh(reason) => {
-                    let sessions = sessions_list(&manager);
-                    let still_alive = current_sub
-                        .as_ref()
-                        .map(|sub| sessions.iter().any(|s| s == &sub.session))
-                        .unwrap_or(false);
-                    if !still_alive {
-                        let fallback = manager.GetCurrentSession().ok();
-                        current_sub = fallback.map(|s| SessionSub::new(s, tx_clone.clone()));
-                        last_art_hash = None;
-                    }
-                    let (scount, sidx) =
-                        find_session_info(&sessions, current_sub.as_ref().map(|s| &s.session));
-                    let snap = read_snapshot(
-                        current_sub.as_ref().map(|s| &s.session),
-                        scount,
-                        sidx,
+                MediaCommand::SetPrioritiseSpotify(flag) => {
+                    prioritise_spotify = flag;
+                    last_art_hash = None;
+                    refresh_and_emit(
+                        &manager,
+                        &mut current_sub,
                         &mut last_art_hash,
+                        prioritise_spotify,
+                        MediaRefreshReason::SessionChanged,
+                    );
+                }
+                MediaCommand::Refresh(reason) => {
+                    refresh_and_emit(
+                        &manager,
+                        &mut current_sub,
+                        &mut last_art_hash,
+                        prioritise_spotify,
                         reason,
                     );
-                    on_snapshot(snap);
                 }
                 MediaCommand::PlayPause => {
                     if let Some(ref sub) = current_sub {

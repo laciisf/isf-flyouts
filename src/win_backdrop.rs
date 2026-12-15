@@ -1,10 +1,12 @@
+use crate::state::{SETTINGS_LOGICAL_H, SETTINGS_LOGICAL_W};
 use crate::tray::create_app_icon_rgba;
 use core::ffi::c_void;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
+use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::{s, w, PCSTR};
 use windows::Win32::Foundation::{
-    COLORREF, GetLastError, SetLastError, HWND, LPARAM, POINT, WIN32_ERROR, WPARAM,
+    COLORREF, GetLastError, SetLastError, HWND, LPARAM, LRESULT, POINT, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE,
@@ -15,12 +17,15 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIcon, GetCursorPos, GetWindowLongPtrW, SendMessageW, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-    GWL_STYLE, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, LWA_ALPHA, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WM_SETICON,
+    CallWindowProcW, CreateIcon, DefWindowProcW, GetCursorPos, GetWindowLongPtrW, IsWindowVisible,
+    SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    LWA_ALPHA, MA_NOACTIVATE, STYLESTRUCT, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_ACTIVATE, WM_MOUSEACTIVATE,
+    WM_NCACTIVATE, WM_NCCALCSIZE, WM_SETICON, WM_STYLECHANGING, WS_BORDER, WS_CAPTION,
+    WS_CLIPCHILDREN, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WS_THICKFRAME,
 };
 
 const DWMWA_USE_IMMERSIVE_DARK_MODE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(20);
@@ -66,6 +71,37 @@ pub fn get_hwnd_and_scale(window: &slint::Window) -> Option<(HWND, f32)> {
     result
 }
 
+static FLYOUT_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+unsafe extern "system" fn flyout_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        WM_NCACTIVATE => return LRESULT(1),
+        WM_ACTIVATE if wparam.0 != 0 => return LRESULT(0),
+        WM_STYLECHANGING if wparam.0 == GWL_EXSTYLE.0 as usize && lparam.0 != 0 => {
+            let st = lparam.0 as *mut STYLESTRUCT;
+            (*st).styleNew = ((*st).styleNew
+                | WS_EX_NOACTIVATE.0
+                | WS_EX_TOOLWINDOW.0
+                | WS_EX_TOPMOST.0
+                | WS_EX_LAYERED.0)
+                & !WS_EX_APPWINDOW.0;
+        }
+        _ => {}
+    }
+    let orig = FLYOUT_ORIG_WNDPROC.load(Ordering::Acquire);
+    if orig != 0 {
+        CallWindowProcW(Some(std::mem::transmute(orig)), hwnd, msg, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
 pub fn configure_flyout_window(
     window: &slint::Window,
     logical_w: f32,
@@ -75,6 +111,17 @@ pub fn configure_flyout_window(
     let phys_w = (logical_w * scale).round().max(1.0) as i32;
     let phys_h = (logical_h * scale).round().max(1.0) as i32;
     unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+
+        let cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if cur != flyout_wndproc as *const () as isize {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, flyout_wndproc as *const () as isize);
+            if FLYOUT_ORIG_WNDPROC.load(Ordering::Acquire) == 0 {
+                FLYOUT_ORIG_WNDPROC.store(prev, Ordering::Release);
+            }
+        }
+
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         let new_base_style = style & !(WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_base_style as isize);
@@ -165,7 +212,7 @@ pub fn configure_flyout_window(
             0,
             phys_w,
             phys_h,
-            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOACTIVATE,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
         );
         let _ = ShowWindow(hwnd, SW_HIDE);
     }
@@ -231,6 +278,20 @@ pub fn move_and_size(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
+pub fn move_window(hwnd: HWND, x: i32, y: i32) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub fn get_cursor_pos() -> Option<(i32, i32)> {
     unsafe {
         let mut pt = POINT::default();
@@ -259,14 +320,62 @@ pub fn enable_dark_mode_menus() {
     }
 }
 
+const SETTINGS_FORBIDDEN_STYLES: u32 = WS_CAPTION.0
+    | WS_THICKFRAME.0
+    | WS_MINIMIZEBOX.0
+    | WS_MAXIMIZEBOX.0
+    | WS_SYSMENU.0
+    | WS_BORDER.0
+    | WS_DLGFRAME.0;
+
+static SETTINGS_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+unsafe extern "system" fn settings_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_STYLECHANGING if wparam.0 == GWL_STYLE.0 as usize && lparam.0 != 0 => {
+            let st = lparam.0 as *mut STYLESTRUCT;
+            (*st).styleNew =
+                ((*st).styleNew & !SETTINGS_FORBIDDEN_STYLES) | WS_POPUP.0 | WS_CLIPCHILDREN.0;
+        }
+        WM_NCCALCSIZE if wparam.0 != 0 => return LRESULT(0),
+        WM_NCACTIVATE => return LRESULT(1),
+        _ => {}
+    }
+    let orig = SETTINGS_ORIG_WNDPROC.load(Ordering::Acquire);
+    if orig != 0 {
+        CallWindowProcW(Some(std::mem::transmute(orig)), hwnd, msg, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
 pub fn configure_settings_hwnd(window: &slint::Window) -> Option<(HWND, f32)> {
     let (hwnd, scale) = get_hwnd_and_scale(window)?;
-    let phys_w = (420.0 * scale).round().max(1.0) as i32;
-    let phys_h = (500.0 * scale).round().max(1.0) as i32;
+    let phys_w = (SETTINGS_LOGICAL_W * scale).round().max(1.0) as i32;
+    let phys_h = (SETTINGS_LOGICAL_H * scale).round().max(1.0) as i32;
     unsafe {
+        if SETTINGS_ORIG_WNDPROC.load(Ordering::Acquire) == 0 {
+            let prev = SetWindowLongPtrW(
+                hwnd,
+                GWLP_WNDPROC,
+                settings_wndproc as *const () as isize,
+            );
+            SETTINGS_ORIG_WNDPROC.store(prev, Ordering::Release);
+        }
+
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-        let new_base_style = style & !(WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0);
+        let new_base_style =
+            (style & !SETTINGS_FORBIDDEN_STYLES) | WS_POPUP.0 | WS_CLIPCHILDREN.0;
         let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, new_base_style as isize);
+
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | (WS_EX_LAYERED.0 as isize));
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
 
         let margins = MARGINS {
             cxLeftWidth: -1,
@@ -342,14 +451,32 @@ pub fn configure_settings_hwnd(window: &slint::Window) -> Option<(HWND, f32)> {
     Some((hwnd, scale))
 }
 
-pub fn center_and_show_window(hwnd: HWND, logical_w: f32, logical_h: f32, scale: f32) {
+pub fn center_window_pos(logical_w: f32, logical_h: f32, scale: f32) -> (i32, i32) {
     let phys_w = (logical_w * scale).round().max(1.0) as i32;
     let phys_h = (logical_h * scale).round().max(1.0) as i32;
     let (left, top, right, bottom) = cursor_monitor_work_area().unwrap_or((0, 0, 1920, 1080));
     let x = left + ((right - left - phys_w) / 2).max(0);
     let y = top + ((bottom - top - phys_h) / 2).max(0);
+    (x, y)
+}
+
+pub fn move_settings_window(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
     unsafe {
-        let _ = SetWindowPos(hwnd, HWND_TOP, x, y, phys_w, phys_h, SWP_SHOWWINDOW);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            x,
+            y,
+            w,
+            h,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+}
+
+pub fn show_settings_hwnd(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
+    unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
     }
 }
@@ -363,6 +490,21 @@ pub fn get_window_pos(hwnd: HWND) -> Option<(i32, i32)> {
             None
         }
     }
+}
+
+pub fn get_window_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mut rc = windows::Win32::Foundation::RECT::default();
+        if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc).is_ok() {
+            Some((rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top))
+        } else {
+            None
+        }
+    }
+}
+
+pub fn is_window_visible(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() }
 }
 
 pub fn hide_flyout(hwnd: HWND) {
