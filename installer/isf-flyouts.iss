@@ -1,7 +1,7 @@
 [Setup]
 AppId={{8D6E4A2F-5E94-4C3A-B1B2-94E7A8F21D90}
 AppName=ISF-FlyOut
-AppVersion=1.1.0
+AppVersion=1.1.1
 AppPublisher=laciisf
 AppPublisherURL=https://github.com/laciisf/isf-flyouts
 AppSupportURL=https://github.com/laciisf/isf-flyouts/issues

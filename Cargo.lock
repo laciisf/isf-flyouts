@@ -2355,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "isf-flyouts"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "image",
  "raw-window-handle",
