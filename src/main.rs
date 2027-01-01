@@ -13,11 +13,11 @@ mod win_backdrop;
 use audio::{spawn_audio_worker, AudioState};
 use config::AppConfig;
 use flyout_ctrl::{
-    hide_media_flyout, hide_volume_flyout, show_media_flyout, show_settings_window,
-    show_volume_flyout, sync_progress_timer,
+    hide_media_flyout, hide_volume_flyout, show_flyouts_for_media_event, show_media_flyout,
+    show_settings_window, show_volume_flyout, sync_progress_timer,
 };
-use hook::spawn_volume_key_hook;
-use media::{spawn_media_worker, ArtUpdate, MediaSnapshot};
+use hook::{is_hook_blocked_by_foreground, spawn_volume_key_hook};
+use media::{spawn_media_worker, ArtUpdate, MediaRefreshReason, MediaSnapshot};
 use slint::{Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode};
 use state::{
     compute_progress, with_state, AppState, APP_STATE, HOVER_LEAVE_DURATION, SHARED_HIDE_DURATION,
@@ -151,9 +151,10 @@ fn main() {
         });
     });
 
-    let (m_media, s_media) = (media_weak.clone(), settings_weak.clone());
+    let (m_media, v_media, s_media) =
+        (media_weak.clone(), volume_weak.clone(), settings_weak.clone());
     let media_tx = spawn_media_worker(init_prioritise_spotify, move |snap: MediaSnapshot| {
-        let (m_weak, s_weak) = (m_media.clone(), s_media.clone());
+        let (m_weak, v_weak, s_weak) = (m_media.clone(), v_media.clone(), s_media.clone());
         let _ = slint::invoke_from_event_loop(move || {
             let Some(m_ui) = m_weak.upgrade() else { return };
             m_ui.set_track_title(snap.title.clone().into());
@@ -192,13 +193,16 @@ fn main() {
                 }
             }
 
-            let _ = (&snap.source_app_id, snap.reason);
+            let _ = &snap.source_app_id;
             let track_key = format!("{}|{}", snap.title, snap.artist);
             let has_valid_track = snap.has_session
                 && !snap.title.is_empty()
                 && snap.title != "No Media Playing"
                 && snap.title != "Unknown Track";
             with_state(|st| {
+                let media_changed = snap.reason != MediaRefreshReason::Initial
+                    && has_valid_track
+                    && (st.is_playing != snap.is_playing || st.last_track_key != track_key);
                 st.is_playing = snap.is_playing;
                 st.has_valid_track = has_valid_track;
                 st.last_track_key = track_key;
@@ -216,6 +220,11 @@ fn main() {
                 }
                 m_ui.set_total_text(total.into());
                 sync_progress_timer(st, m_weak.clone());
+
+                // Media keys never reach the hook here, so react to the resulting change instead.
+                if media_changed && is_hook_blocked_by_foreground() {
+                    show_flyouts_for_media_event(st, &m_weak, &v_weak);
+                }
             });
         });
     });
@@ -226,12 +235,7 @@ fn main() {
         let (m_weak, v_weak) = (m_key.clone(), v_key.clone());
         let _ = slint::invoke_from_event_loop(move || {
             with_state(|st| {
-                if st.has_valid_track || st.media_visible {
-                    show_media_flyout(st, &m_weak, &v_weak);
-                    if st.config.show_volume_on_media {
-                        show_volume_flyout(st, &v_weak);
-                    }
-                }
+                show_flyouts_for_media_event(st, &m_weak, &v_weak);
             });
         });
     });

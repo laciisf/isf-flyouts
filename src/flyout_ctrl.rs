@@ -289,6 +289,19 @@ pub(crate) fn show_volume_flyout(state: &mut AppState, volume_weak: &slint::Weak
     ensure_anim_timer(state);
 }
 
+pub(crate) fn show_flyouts_for_media_event(
+    state: &mut AppState,
+    media_weak: &slint::Weak<MediaFlyout>,
+    volume_weak: &slint::Weak<VolumeFlyout>,
+) {
+    if state.has_valid_track || state.media_visible {
+        show_media_flyout(state, media_weak, volume_weak);
+        if state.config.show_volume_on_media {
+            show_volume_flyout(state, volume_weak);
+        }
+    }
+}
+
 pub(crate) fn hide_media_flyout(
     state: &mut AppState,
     media_weak: &slint::Weak<MediaFlyout>,
